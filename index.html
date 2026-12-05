@@ -1,11 +1,362 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Orrery Pantograph</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0b101b;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      font-family: "Georgia", "Times New Roman", serif;
+    }
+
+    #game-container {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-width: 1280px;
+      max-height: 720px;
+      aspect-ratio: 16 / 9;
+      background-color: #0f1626;
+      border: 2px solid #8c6d1f;
+      box-shadow: 0 0 32px rgba(0, 0, 0, 0.75), inset 0 0 24px rgba(140, 109, 31, 0.2);
+      cursor: default;
+    }
+  </style>
 </head>
 <body>
-    
+  <div id="game-container">
+    <canvas id="gameCanvas" width="1280" height="720"></canvas>
+  </div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById("gameCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // Virtual resolution constants
+      const WIDTH = 1280;
+      const HEIGHT = 720;
+
+      // Color Palette (Antique Brass & Parchment on Dark Slate)
+      const PALETTE = {
+        bgDark: "#0b101b",
+        canvasBg: "#0f1626",
+        brassLight: "#d4af37",
+        brassDark: "#8c6d1f",
+        parchment: "#f4e8c1",
+        parchmentMuted: "rgba(244, 232, 193, 0.65)",
+        brassFaint: "rgba(212, 175, 55, 0.15)"
+      };
+
+      // Game States
+      const STATES = {
+        MENU: "MENU",
+        PLAYING: "PLAYING",
+        LEVEL_COMPLETE: "LEVEL_COMPLETE",
+        GAME_OVER: "GAME_OVER"
+      };
+
+      // Core Game State Object
+      const game = {
+        state: STATES.MENU,
+        lastTime: 0,
+        elapsedTime: 0,
+        mouse: {
+          x: 0,
+          y: 0,
+          hoveredButton: false
+        },
+        startButton: {
+          x: WIDTH / 2 - 130,
+          y: 460,
+          width: 260,
+          height: 58,
+          label: "START"
+        }
+      };
+
+      // --- State Transitions ---
+      function setState(newState) {
+        game.state = newState;
+        if (newState === STATES.PLAYING) {
+          canvas.style.cursor = "default";
+          game.mouse.hoveredButton = false;
+          // Initialize gameplay entities here in future phases
+        }
+      }
+
+      // --- Coordinate Mapping (Responsive CSS size -> 1280x720 Canvas space) ---
+      function getCanvasCoordinates(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = WIDTH / rect.width;
+        const scaleY = HEIGHT / rect.height;
+        return {
+          x: (clientX - rect.left) * scaleX,
+          y: (clientY - rect.top) * scaleY
+        };
+      }
+
+      function isPointInRect(px, py, rect) {
+        return (
+          px >= rect.x &&
+          px <= rect.x + rect.width &&
+          py >= rect.y &&
+          py <= rect.y + rect.height
+        );
+      }
+
+      // --- Input Listeners ---
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && game.state === STATES.MENU) {
+          setState(STATES.PLAYING);
+        }
+      });
+
+      canvas.addEventListener("mousemove", (e) => {
+        const pos = getCanvasCoordinates(e.clientX, e.clientY);
+        game.mouse.x = pos.x;
+        game.mouse.y = pos.y;
+
+        if (game.state === STATES.MENU) {
+          game.mouse.hoveredButton = isPointInRect(pos.x, pos.y, game.startButton);
+          canvas.style.cursor = game.mouse.hoveredButton ? "pointer" : "default";
+        }
+      });
+
+      canvas.addEventListener("click", (e) => {
+        const pos = getCanvasCoordinates(e.clientX, e.clientY);
+        if (game.state === STATES.MENU && isPointInRect(pos.x, pos.y, game.startButton)) {
+          setState(STATES.PLAYING);
+        }
+      });
+
+      // --- Update Logic ---
+      function update(dt) {
+        game.elapsedTime += dt;
+
+        switch (game.state) {
+          case STATES.MENU:
+            // Idle title screen animations driven by game.elapsedTime
+            break;
+          case STATES.PLAYING:
+            // Gameplay update logic goes here
+            break;
+          case STATES.LEVEL_COMPLETE:
+            break;
+          case STATES.GAME_OVER:
+            break;
+        }
+      }
+
+      // --- Rendering Helpers ---
+      function drawDecorativeOrrery(cx, cy, time) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        // Outer engraved rings
+        const radii = [180, 235, 290];
+        radii.forEach((r, idx) => {
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.strokeStyle = idx === 1 ? PALETTE.brassLight : PALETTE.brassDark;
+          ctx.lineWidth = idx === 1 ? 1.5 : 1;
+          ctx.globalAlpha = 0.28;
+          ctx.stroke();
+
+          // Orbiting celestial node
+          const speed = (idx % 2 === 0 ? 1 : -1) * (0.25 + idx * 0.12);
+          const angle = time * speed + idx * 1.4;
+          const nx = Math.cos(angle) * r;
+          const ny = Math.sin(angle) * r;
+
+          ctx.beginPath();
+          ctx.arc(nx, ny, 4 + idx, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.brassLight;
+          ctx.globalAlpha = 0.45;
+          ctx.fill();
+        });
+
+        // Crosshair drafting lines
+        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.2;
+        ctx.beginPath();
+        ctx.moveTo(-320, 0);
+        ctx.lineTo(320, 0);
+        ctx.moveTo(0, -320);
+        ctx.lineTo(0, 320);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      function drawMenu() {
+        // Subtle animated celestial background motif
+        drawDecorativeOrrery(WIDTH / 2, HEIGHT / 2, game.elapsedTime);
+
+        // Outer decorative parchment/brass border frame
+        ctx.save();
+        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(36, 36, WIDTH - 72, HEIGHT - 72);
+
+        ctx.strokeStyle = PALETTE.brassLight;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(44, 44, WIDTH - 88, HEIGHT - 88);
+        ctx.restore();
+
+        // Title Text
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        ctx.fillStyle = PALETTE.parchment;
+        ctx.font = "bold 64px Georgia, 'Times New Roman', serif";
+        ctx.fillText("ORRERY PANTOGRAPH", WIDTH / 2, 265);
+
+        // Decorative divider rule under title
+        ctx.strokeStyle = PALETTE.brassLight;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(WIDTH / 2 - 240, 318);
+        ctx.lineTo(WIDTH / 2 + 240, 318);
+        ctx.stroke();
+
+        // Center diamond ornament on divider
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.beginPath();
+        ctx.moveTo(WIDTH / 2, 311);
+        ctx.lineTo(WIDTH / 2 + 7, 318);
+        ctx.lineTo(WIDTH / 2, 325);
+        ctx.lineTo(WIDTH / 2 - 7, 318);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtitle
+        ctx.fillStyle = PALETTE.parchmentMuted;
+        ctx.font = "italic 22px Georgia, 'Times New Roman', serif";
+        ctx.fillText("Celestial Mechanics & Drafting Instrument", WIDTH / 2, 362);
+
+        // Start Button
+        const btn = game.startButton;
+        const isHovered = game.mouse.hoveredButton;
+
+        ctx.fillStyle = isHovered ? PALETTE.brassDark : "rgba(15, 22, 38, 0.9)";
+        ctx.fillRect(btn.x, btn.y, btn.width, btn.height);
+
+        ctx.strokeStyle = isHovered ? PALETTE.parchment : PALETTE.brassLight;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(btn.x, btn.y, btn.width, btn.height);
+
+        ctx.fillStyle = isHovered ? PALETTE.parchment : PALETTE.brassLight;
+        ctx.font = "bold 24px Georgia, 'Times New Roman', serif";
+        ctx.fillText(btn.label, btn.x + btn.width / 2, btn.y + btn.height / 2 + 1);
+
+        // Keyboard prompt hint
+        ctx.fillStyle = PALETTE.parchmentMuted;
+        ctx.font = "16px Georgia, 'Times New Roman', serif";
+        ctx.fillText("Press ENTER or click START to begin", WIDTH / 2, 558);
+        ctx.restore();
+      }
+
+      function drawPlaying() {
+        // Placeholder active state canvas
+        ctx.save();
+        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(24, 24, WIDTH - 48, HEIGHT - 48);
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = PALETTE.parchment;
+        ctx.font = "28px Georgia, 'Times New Roman', serif";
+        ctx.fillText("STATE: PLAYING", WIDTH / 2, HEIGHT / 2 - 16);
+
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.font = "18px Georgia, 'Times New Roman', serif";
+        ctx.fillText("Orrery workspace initialized.", WIDTH / 2, HEIGHT / 2 + 22);
+        ctx.restore();
+      }
+
+      function drawOverlayState(title, subtitle) {
+        ctx.save();
+        ctx.fillStyle = "rgba(11, 16, 27, 0.85)";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.font = "bold 48px Georgia, 'Times New Roman', serif";
+        ctx.fillText(title, WIDTH / 2, HEIGHT / 2 - 20);
+
+        ctx.fillStyle = PALETTE.parchment;
+        ctx.font = "22px Georgia, 'Times New Roman', serif";
+        ctx.fillText(subtitle, WIDTH / 2, HEIGHT / 2 + 30);
+        ctx.restore();
+      }
+
+      function render() {
+        // Clear entire canvas
+        ctx.fillStyle = PALETTE.canvasBg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        switch (game.state) {
+          case STATES.MENU:
+            drawMenu();
+            break;
+          case STATES.PLAYING:
+            drawPlaying();
+            break;
+          case STATES.LEVEL_COMPLETE:
+            drawOverlayState("ALIGNMENT COMPLETE", "Celestial trajectory calibrated.");
+            break;
+          case STATES.GAME_OVER:
+            drawOverlayState("MECHANISM JAMMED", "Trajectory out of phase.");
+            break;
+        }
+      }
+
+      // --- Main requestAnimationFrame Loop ---
+      function gameLoop(timestamp) {
+        if (!game.lastTime) {
+          game.lastTime = timestamp;
+        }
+
+        // Calculate delta-time in seconds, clamped to 0.1s to prevent spiral on tab switch
+        const dt = Math.min((timestamp - game.lastTime) / 1000, 0.1);
+        game.lastTime = timestamp;
+
+        update(dt);
+        render();
+
+        requestAnimationFrame(gameLoop);
+      }
+
+      // Boot the loop
+      requestAnimationFrame(gameLoop);
+    })();
+  </script>
 </body>
 </html>
