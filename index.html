@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orrery Pantograph</title>
+  <title>Orrery Pantograph — Epicycle Linkage</title>
   <style>
     * {
       box-sizing: border-box;
@@ -55,7 +55,6 @@
       const canvas = document.getElementById("gameCanvas");
       const ctx = canvas.getContext("2d");
 
-      // Virtual resolution constants
       const WIDTH = 1280;
       const HEIGHT = 720;
 
@@ -63,14 +62,18 @@
       const PALETTE = {
         bgDark: "#0b101b",
         canvasBg: "#0f1626",
+        blueprintBg: "#121d33",
+        wallBg: "#161c28",
         brassLight: "#d4af37",
         brassDark: "#8c6d1f",
+        brassDeep: "#4d3b10",
         parchment: "#f4e8c1",
         parchmentMuted: "rgba(244, 232, 193, 0.65)",
-        brassFaint: "rgba(212, 175, 55, 0.15)"
+        parchmentFaint: "rgba(244, 232, 193, 0.14)",
+        cyanTrace: "#64d8cb",
+        goldTrace: "#f4d06f"
       };
 
-      // Game States
       const STATES = {
         MENU: "MENU",
         PLAYING: "PLAYING",
@@ -78,16 +81,47 @@
         GAME_OVER: "GAME_OVER"
       };
 
-      // Core Game State Object
+      // --- Mechanical Linkage & Workspace Configuration ---
+      const mechanism = {
+        // Primary carrier gear hub (located in the left Miniature Blueprint Zone)
+        hub: { x: 250, y: 375 },
+        primaryRadius: 72,       // R1: Carrier gear radius
+        epicycleRadius: 42,      // R2: Epicycle arm length attached to carrier perimeter
+        primaryAngle: 0,         // theta1 (radians)
+        epicycleAngle: 0,        // theta2 (radians, relative to carrier or world)
+        primarySpeed: 0.95,      // rad/s
+        epicycleSpeed: -2.35,    // rad/s (counter-rotating epicycle)
+        autoDrive: true,         // Toggleable via Spacebar; manual via Arrow keys / Q-E
+
+        // Pantograph 1:3 Scaling & Fulcrum Geometry
+        scaleRatio: 3,           // 1:3 magnification from blueprint stylus to giant wall nib
+        // Virtual pantograph fulcrum positioned so:
+        // Fulcrum -> Stylus (1 unit) and Fulcrum -> Nib (3 units, inverted through fulcrum)
+        // Fulcrum is at 1/4 of the way from Stylus_Center to Wall_Center:
+        // Wall_Center = Fulcrum - 3 * (Stylus_Center - Fulcrum) = 4*Fulcrum - 3*Stylus_Center
+        fulcrum: { x: 475, y: 375 },
+
+        // Computed joint coordinates (updated every frame via forward kinematics)
+        joints: {
+          carrierPin: { x: 0, y: 0 }, // Joint on carrier perimeter
+          stylus: { x: 0, y: 0 },     // Tracing stylus in blueprint zone
+          nib: { x: 0, y: 0 },        // 3x scaled nib in giant wall zone
+          pantographElbowA: { x: 0, y: 0 }, // Upper parallelogram linkage joint
+          pantographElbowB: { x: 0, y: 0 }  // Lower parallelogram linkage joint
+        },
+
+        // Trail histories for visual feedback
+        stylusTrail: [],
+        nibTrail: [],
+        maxTrailLength: 420
+      };
+
       const game = {
         state: STATES.MENU,
         lastTime: 0,
         elapsedTime: 0,
-        mouse: {
-          x: 0,
-          y: 0,
-          hoveredButton: false
-        },
+        keys: {},
+        mouse: { x: 0, y: 0, hoveredButton: false },
         startButton: {
           x: WIDTH / 2 - 130,
           y: 460,
@@ -97,24 +131,30 @@
         }
       };
 
-      // --- State Transitions ---
+      // --- State & Reset ---
       function setState(newState) {
         game.state = newState;
         if (newState === STATES.PLAYING) {
           canvas.style.cursor = "default";
           game.mouse.hoveredButton = false;
-          // Initialize gameplay entities here in future phases
+          resetMechanism();
         }
       }
 
-      // --- Coordinate Mapping (Responsive CSS size -> 1280x720 Canvas space) ---
+      function resetMechanism() {
+        mechanism.primaryAngle = -Math.PI / 4;
+        mechanism.epicycleAngle = Math.PI / 3;
+        mechanism.stylusTrail = [];
+        mechanism.nibTrail = [];
+        updateForwardKinematics(false);
+      }
+
+      // --- Input Handling ---
       function getCanvasCoordinates(clientX, clientY) {
         const rect = canvas.getBoundingClientRect();
-        const scaleX = WIDTH / rect.width;
-        const scaleY = HEIGHT / rect.height;
         return {
-          x: (clientX - rect.left) * scaleX,
-          y: (clientY - rect.top) * scaleY
+          x: (clientX - rect.left) * (WIDTH / rect.width),
+          y: (clientY - rect.top) * (HEIGHT / rect.height)
         };
       }
 
@@ -127,11 +167,24 @@
         );
       }
 
-      // --- Input Listeners ---
       window.addEventListener("keydown", (e) => {
+        game.keys[e.code] = true;
+
         if (e.key === "Enter" && game.state === STATES.MENU) {
           setState(STATES.PLAYING);
+        } else if (game.state === STATES.PLAYING) {
+          if (e.code === "Space") {
+            e.preventDefault();
+            mechanism.autoDrive = !mechanism.autoDrive;
+          } else if (e.code === "KeyC") {
+            mechanism.stylusTrail = [];
+            mechanism.nibTrail = [];
+          }
         }
+      });
+
+      window.addEventListener("keyup", (e) => {
+        game.keys[e.code] = false;
       });
 
       canvas.addEventListener("mousemove", (e) => {
@@ -152,30 +205,461 @@
         }
       });
 
-      // --- Update Logic ---
-      function update(dt) {
-        game.elapsedTime += dt;
+      // --- Forward Kinematics ---
+      function updateForwardKinematics(recordTrails = true) {
+        const { hub, primaryRadius, epicycleRadius, primaryAngle, epicycleAngle, fulcrum, scaleRatio, joints } = mechanism;
 
-        switch (game.state) {
-          case STATES.MENU:
-            // Idle title screen animations driven by game.elapsedTime
-            break;
-          case STATES.PLAYING:
-            // Gameplay update logic goes here
-            break;
-          case STATES.LEVEL_COMPLETE:
-            break;
-          case STATES.GAME_OVER:
-            break;
+        // 1. Primary Carrier Perimeter Pin (Joint 1)
+        joints.carrierPin.x = hub.x + Math.cos(primaryAngle) * primaryRadius;
+        joints.carrierPin.y = hub.y + Math.sin(primaryAngle) * primaryRadius;
+
+        // 2. Epicycle Arm -> Tracing Stylus Tip (Joint 2, in Miniature Blueprint Zone)
+        const totalEpicycleAngle = primaryAngle + epicycleAngle;
+        joints.stylus.x = joints.carrierPin.x + Math.cos(totalEpicycleAngle) * epicycleRadius;
+        joints.stylus.y = joints.carrierPin.y + Math.sin(totalEpicycleAngle) * epicycleRadius;
+
+        // 3. Pantograph 1:3 Inversion & Magnification through Fixed Brass Fulcrum
+        // Vector from Fulcrum (F) to Stylus (S): v = S - F
+        // Nib (N) sits opposite Fulcrum at 3x scale: N = F - 3 * (S - F)
+        // (Mirrors across fulcrum AND translates/scales onto the Giant Wall Zone at 1:3)
+        const vx = joints.stylus.x - fulcrum.x;
+        const vy = joints.stylus.y - fulcrum.y;
+
+        joints.nib.x = fulcrum.x - scaleRatio * vx;
+        joints.nib.y = fulcrum.y - scaleRatio * vy;
+
+        // 4. Construct authentic articulated pantograph parallelogram linkages
+        // Offset perpendicular to the Stylus->Nib axis to form true mechanical scissor bars
+        const dx = joints.nib.x - joints.stylus.x;
+        const dy = joints.nib.y - joints.stylus.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const nx = -dy / dist;
+        const ny = dx / dist;
+        const trussOffset = 46;
+
+        // Upper linkage joint near stylus side
+        joints.pantographElbowA.x = joints.stylus.x + dx * 0.25 + nx * trussOffset;
+        joints.pantographElbowA.y = joints.stylus.y + dy * 0.25 + ny * trussOffset;
+
+        // Lower linkage joint extending toward wall side
+        joints.pantographElbowB.x = fulcrum.x + dx * 0.5 - nx * (trussOffset * 1.4);
+        joints.pantographElbowB.y = fulcrum.y + dy * 0.5 - ny * (trussOffset * 1.4);
+
+        // Record drawing trails
+        if (recordTrails) {
+          mechanism.stylusTrail.push({ x: joints.stylus.x, y: joints.stylus.y });
+          mechanism.nibTrail.push({ x: joints.nib.x, y: joints.nib.y });
+
+          if (mechanism.stylusTrail.length > mechanism.maxTrailLength) {
+            mechanism.stylusTrail.shift();
+          }
+          if (mechanism.nibTrail.length > mechanism.maxTrailLength) {
+            mechanism.nibTrail.shift();
+          }
         }
       }
 
-      // --- Rendering Helpers ---
+      // --- Update Loop ---
+      function update(dt) {
+        game.elapsedTime += dt;
+
+        if (game.state === STATES.PLAYING) {
+          const manualSpeed = 1.8;
+          let moved = false;
+
+          // Automatic motor drive
+          if (mechanism.autoDrive) {
+            mechanism.primaryAngle += mechanism.primarySpeed * dt;
+            mechanism.epicycleAngle += mechanism.epicycleSpeed * dt;
+            moved = true;
+          }
+
+          // Manual fine-tuning controls (A/D or Left/Right for Primary; W/S or Up/Down for Epicycle)
+          if (game.keys["KeyA"] || game.keys["ArrowLeft"]) {
+            mechanism.primaryAngle -= manualSpeed * dt;
+            moved = true;
+          }
+          if (game.keys["KeyD"] || game.keys["ArrowRight"]) {
+            mechanism.primaryAngle += manualSpeed * dt;
+            moved = true;
+          }
+          if (game.keys["KeyW"] || game.keys["ArrowUp"]) {
+            mechanism.epicycleAngle += manualSpeed * 1.4 * dt;
+            moved = true;
+          }
+          if (game.keys["KeyS"] || game.keys["ArrowDown"]) {
+            mechanism.epicycleAngle -= manualSpeed * 1.4 * dt;
+            moved = true;
+          }
+
+          updateForwardKinematics(moved);
+        }
+      }
+
+      // --- Drafting & Mechanical Drawing Helpers ---
+      function drawGear(cx, cy, outerRadius, teeth, angle, fill, stroke) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+
+        const innerRadius = outerRadius - 6;
+        const step = (Math.PI * 2) / teeth;
+
+        ctx.beginPath();
+        for (let i = 0; i < teeth; i++) {
+          const a0 = i * step;
+          const a1 = a0 + step * 0.25;
+          const a2 = a0 + step * 0.5;
+          const a3 = a0 + step * 0.75;
+
+          const r0 = innerRadius;
+          const r1 = outerRadius;
+
+          if (i === 0) {
+            ctx.moveTo(Math.cos(a0) * r0, Math.sin(a0) * r0);
+          } else {
+            ctx.lineTo(Math.cos(a0) * r0, Math.sin(a0) * r0);
+          }
+          ctx.lineTo(Math.cos(a1) * r1, Math.sin(a1) * r1);
+          ctx.lineTo(Math.cos(a2) * r1, Math.sin(a2) * r1);
+          ctx.lineTo(Math.cos(a3) * r0, Math.sin(a3) * r0);
+        }
+        ctx.closePath();
+
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = stroke;
+        ctx.stroke();
+
+        // Inner spokes
+        ctx.beginPath();
+        ctx.arc(0, 0, innerRadius * 0.72, 0, Math.PI * 2);
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        for (let s = 0; s < 4; s++) {
+          const sa = (s * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(sa) * 10, Math.sin(sa) * 10);
+          ctx.lineTo(Math.cos(sa) * (innerRadius * 0.72), Math.sin(sa) * (innerRadius * 0.72));
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      function drawBrassLinkageBar(x1, y1, x2, y2, width, highlight = false) {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const len = Math.hypot(x2 - x1, y2 - y1);
+
+        ctx.save();
+        ctx.translate(x1, y1);
+        ctx.rotate(angle);
+
+        // Shadow
+        ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+        ctx.fillRect(0, -width / 2 + 3, len, width);
+
+        // Main brass rod body
+        ctx.fillStyle = highlight ? PALETTE.brassLight : PALETTE.brassDark;
+        ctx.strokeStyle = PALETTE.parchment;
+        ctx.lineWidth = 1;
+
+        ctx.beginPath();
+        ctx.roundRect(-width * 0.3, -width / 2, len + width * 0.6, width, width / 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Center engraving slot
+        if (len > 36) {
+          ctx.beginPath();
+          ctx.moveTo(14, 0);
+          ctx.lineTo(len - 14, 0);
+          ctx.strokeStyle = PALETTE.brassDeep;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      function drawRivet(x, y, radius = 6) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = PALETTE.bgDark;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 0.4, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.brassDeep;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawTrail(points, color, lineWidth) {
+        if (points.length < 2) return;
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        for (let i = 1; i < points.length; i++) {
+          const alpha = i / points.length;
+          ctx.beginPath();
+          ctx.moveTo(points[i - 1].x, points[i - 1].y);
+          ctx.lineTo(points[i].x, points[i].y);
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.lineWidth = lineWidth;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // --- Render Playing State ---
+      function drawPlaying() {
+        const { hub, fulcrum, joints, primaryRadius, epicycleRadius } = mechanism;
+
+        // 1. Split Workspace Panels
+        // Left: Miniature Blueprint Zone (x: 24..495)
+        ctx.fillStyle = PALETTE.blueprintBg;
+        ctx.fillRect(24, 24, 470, HEIGHT - 48);
+
+        // Right: Giant Wall Zone (x: 510..1256)
+        ctx.fillStyle = PALETTE.wallBg;
+        ctx.fillRect(510, 24, WIDTH - 534, HEIGHT - 48);
+
+        // Subtle Drafting Grids in Both Zones
+        ctx.save();
+        ctx.strokeStyle = PALETTE.parchmentFaint;
+        ctx.lineWidth = 1;
+
+        // Blueprint fine grid (20px)
+        ctx.beginPath();
+        for (let x = 30; x < 490; x += 20) {
+          ctx.moveTo(x, 28);
+          ctx.lineTo(x, HEIGHT - 28);
+        }
+        for (let y = 30; y < HEIGHT - 28; y += 20) {
+          ctx.moveTo(28, y);
+          ctx.lineTo(490, y);
+        }
+        ctx.stroke();
+
+        // Giant Wall scaled grid (60px -> exact 3x of blueprint 20px grid)
+        ctx.beginPath();
+        for (let x = 520; x < WIDTH - 28; x += 60) {
+          ctx.moveTo(x, 28);
+          ctx.lineTo(x, HEIGHT - 28);
+        }
+        for (let y = 30; y < HEIGHT - 28; y += 60) {
+          ctx.moveTo(514, y);
+          ctx.lineTo(WIDTH - 28, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Zone Borders & Headers
+        ctx.save();
+        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(24, 24, 470, HEIGHT - 48);
+        ctx.strokeRect(510, 24, WIDTH - 534, HEIGHT - 48);
+
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.font = "bold 14px Georgia, serif";
+        ctx.fillText("MINIATURE BLUEPRINT ZONE (1x SCALE)", 40, 48);
+        ctx.fillText("GIANT WALL PROJECTION ZONE (3x INVERTED SCALE)", 528, 48);
+        ctx.restore();
+
+        // Reference Center Crosshairs (Blueprint Hub vs. Scaled Wall Center)
+        // Wall Center corresponds to hub mapped through fulcrum: F - 3*(hub - F)
+        const wallCenterX = fulcrum.x - 3 * (hub.x - fulcrum.x);
+        const wallCenterY = fulcrum.y - 3 * (hub.y - fulcrum.y);
+
+        ctx.save();
+        ctx.strokeStyle = "rgba(212, 175, 55, 0.25)";
+        ctx.setLineDash([5, 5]);
+        // Blueprint bounding circle (max reach = R1 + R2 = 114)
+        ctx.beginPath();
+        ctx.arc(hub.x, hub.y, primaryRadius + epicycleRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Giant Wall bounding circle (3x max reach = 342)
+        ctx.beginPath();
+        ctx.arc(wallCenterX, wallCenterY, (primaryRadius + epicycleRadius) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // 2. Render Epitrochoid Trails on Blueprint & Giant Wall
+        drawTrail(mechanism.stylusTrail, PALETTE.cyanTrace, 2);
+        drawTrail(mechanism.nibTrail, PALETTE.goldTrace, 3.5);
+
+        // 3. Render Primary Rotating Carrier Gear & Epicycle Gear
+        drawGear(
+          hub.x,
+          hub.y,
+          primaryRadius,
+          28,
+          mechanism.primaryAngle,
+          "rgba(140, 109, 31, 0.28)",
+          PALETTE.brassLight
+        );
+
+        // Epicycle secondary gear mounted on carrier perimeter
+        drawGear(
+          joints.carrierPin.x,
+          joints.carrierPin.y,
+          24,
+          14,
+          mechanism.primaryAngle + mechanism.epicycleAngle,
+          "rgba(212, 175, 55, 0.35)",
+          PALETTE.parchment
+        );
+
+        // 4. Render Mechanical Arms & 1:3 Pantograph Scissor Truss
+        // Carrier crank arm (Hub -> Carrier Pin)
+        drawBrassLinkageBar(hub.x, hub.y, joints.carrierPin.x, joints.carrierPin.y, 12, false);
+
+        // Epicycle arm (Carrier Pin -> Tracing Stylus)
+        drawBrassLinkageBar(
+          joints.carrierPin.x,
+          joints.carrierPin.y,
+          joints.stylus.x,
+          joints.stylus.y,
+          10,
+          true
+        );
+
+        // Pantograph Scissor Truss Bars (connecting Stylus <-> Fulcrum <-> Nib at 1:3 ratio)
+        drawBrassLinkageBar(
+          joints.stylus.x,
+          joints.stylus.y,
+          joints.pantographElbowA.x,
+          joints.pantographElbowA.y,
+          8,
+          false
+        );
+        drawBrassLinkageBar(
+          joints.pantographElbowA.x,
+          joints.pantographElbowA.y,
+          fulcrum.x,
+          fulcrum.y,
+          8,
+          false
+        );
+        drawBrassLinkageBar(
+          joints.stylus.x,
+          joints.stylus.y,
+          joints.pantographElbowB.x,
+          joints.pantographElbowB.y,
+          8,
+          false
+        );
+        drawBrassLinkageBar(
+          joints.pantographElbowB.x,
+          joints.pantographElbowB.y,
+          joints.nib.x,
+          joints.nib.y,
+          9,
+          false
+        );
+
+        // Main Collinear Pantograph Beam (Stylus -> Fixed Fulcrum -> 3x Nib)
+        drawBrassLinkageBar(joints.stylus.x, joints.stylus.y, fulcrum.x, fulcrum.y, 11, true);
+        drawBrassLinkageBar(fulcrum.x, fulcrum.y, joints.nib.x, joints.nib.y, 13, true);
+
+        // 5. Render Fixed Fulcrum Pedestal
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(fulcrum.x, fulcrum.y, 18, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.bgDark;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = PALETTE.brassLight;
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.parchmentMuted;
+        ctx.font = "12px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.fillText("1:3 FULCRUM", fulcrum.x, fulcrum.y + 32);
+        ctx.restore();
+
+        // 6. Render Joint Rivets & End-Effectors (Stylus & Giant Nib)
+        drawRivet(hub.x, hub.y, 8);
+        drawRivet(joints.carrierPin.x, joints.carrierPin.y, 6);
+        drawRivet(joints.pantographElbowA.x, joints.pantographElbowA.y, 5);
+        drawRivet(joints.pantographElbowB.x, joints.pantographElbowB.y, 5);
+        drawRivet(fulcrum.x, fulcrum.y, 7);
+
+        // Blueprint Tracing Stylus
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(joints.stylus.x, joints.stylus.y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.cyanTrace;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = PALETTE.bgDark;
+        ctx.stroke();
+        ctx.restore();
+
+        // Giant Wall Nib (3x Scaled Output)
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(joints.nib.x, joints.nib.y, 11, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.goldTrace;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = PALETTE.bgDark;
+        ctx.stroke();
+
+        // Glow ring around active wall nib
+        ctx.beginPath();
+        ctx.arc(joints.nib.x, joints.nib.y, 17, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(244, 208, 111, 0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+
+        // 7. Telemetry & Controls Footer HUD
+        ctx.save();
+        ctx.fillStyle = "rgba(11, 16, 27, 0.85)";
+        ctx.fillRect(36, HEIGHT - 66, WIDTH - 72, 30);
+        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(36, HEIGHT - 66, WIDTH - 72, 30);
+
+        ctx.fillStyle = PALETTE.parchment;
+        ctx.font = "14px Georgia, serif";
+        ctx.textAlign = "left";
+        const modeText = mechanism.autoDrive ? "DRIVE: MOTORIZED" : "DRIVE: MANUAL";
+        const stylusCoord = `STYLUS: (${Math.round(joints.stylus.x)}, ${Math.round(joints.stylus.y)})`;
+        const nibCoord = `WALL NIB [3x]: (${Math.round(joints.nib.x)}, ${Math.round(joints.nib.y)})`;
+        ctx.fillText(
+          `${modeText}   |   ${stylusCoord}   |   ${nibCoord}`,
+          52,
+          HEIGHT - 46
+        );
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.fillText(
+          "[SPACE] Toggle Motor   •   [A/D] Primary Gear   •   [W/S] Epicycle Arm   •   [C] Clear Ink",
+          WIDTH - 52,
+          HEIGHT - 46
+        );
+        ctx.restore();
+      }
+
+      // --- Title Screen & Overlay Renderers ---
       function drawDecorativeOrrery(cx, cy, time) {
         ctx.save();
         ctx.translate(cx, cy);
-
-        // Outer engraved rings
         const radii = [180, 235, 290];
         radii.forEach((r, idx) => {
           ctx.beginPath();
@@ -185,50 +669,28 @@
           ctx.globalAlpha = 0.28;
           ctx.stroke();
 
-          // Orbiting celestial node
           const speed = (idx % 2 === 0 ? 1 : -1) * (0.25 + idx * 0.12);
           const angle = time * speed + idx * 1.4;
-          const nx = Math.cos(angle) * r;
-          const ny = Math.sin(angle) * r;
-
           ctx.beginPath();
-          ctx.arc(nx, ny, 4 + idx, 0, Math.PI * 2);
+          ctx.arc(Math.cos(angle) * r, Math.sin(angle) * r, 4 + idx, 0, Math.PI * 2);
           ctx.fillStyle = PALETTE.brassLight;
           ctx.globalAlpha = 0.45;
           ctx.fill();
         });
-
-        // Crosshair drafting lines
-        ctx.strokeStyle = PALETTE.brassDark;
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = 0.2;
-        ctx.beginPath();
-        ctx.moveTo(-320, 0);
-        ctx.lineTo(320, 0);
-        ctx.moveTo(0, -320);
-        ctx.lineTo(0, 320);
-        ctx.stroke();
-
         ctx.restore();
       }
 
       function drawMenu() {
-        // Subtle animated celestial background motif
         drawDecorativeOrrery(WIDTH / 2, HEIGHT / 2, game.elapsedTime);
 
-        // Outer decorative parchment/brass border frame
         ctx.save();
         ctx.strokeStyle = PALETTE.brassDark;
         ctx.lineWidth = 2;
         ctx.strokeRect(36, 36, WIDTH - 72, HEIGHT - 72);
-
         ctx.strokeStyle = PALETTE.brassLight;
         ctx.lineWidth = 1;
         ctx.strokeRect(44, 44, WIDTH - 88, HEIGHT - 88);
-        ctx.restore();
 
-        // Title Text
-        ctx.save();
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
 
@@ -236,7 +698,6 @@
         ctx.font = "bold 64px Georgia, 'Times New Roman', serif";
         ctx.fillText("ORRERY PANTOGRAPH", WIDTH / 2, 265);
 
-        // Decorative divider rule under title
         ctx.strokeStyle = PALETTE.brassLight;
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -244,28 +705,15 @@
         ctx.lineTo(WIDTH / 2 + 240, 318);
         ctx.stroke();
 
-        // Center diamond ornament on divider
-        ctx.fillStyle = PALETTE.brassLight;
-        ctx.beginPath();
-        ctx.moveTo(WIDTH / 2, 311);
-        ctx.lineTo(WIDTH / 2 + 7, 318);
-        ctx.lineTo(WIDTH / 2, 325);
-        ctx.lineTo(WIDTH / 2 - 7, 318);
-        ctx.closePath();
-        ctx.fill();
-
-        // Subtitle
         ctx.fillStyle = PALETTE.parchmentMuted;
         ctx.font = "italic 22px Georgia, 'Times New Roman', serif";
         ctx.fillText("Celestial Mechanics & Drafting Instrument", WIDTH / 2, 362);
 
-        // Start Button
         const btn = game.startButton;
         const isHovered = game.mouse.hoveredButton;
 
         ctx.fillStyle = isHovered ? PALETTE.brassDark : "rgba(15, 22, 38, 0.9)";
         ctx.fillRect(btn.x, btn.y, btn.width, btn.height);
-
         ctx.strokeStyle = isHovered ? PALETTE.parchment : PALETTE.brassLight;
         ctx.lineWidth = 2;
         ctx.strokeRect(btn.x, btn.y, btn.width, btn.height);
@@ -274,29 +722,9 @@
         ctx.font = "bold 24px Georgia, 'Times New Roman', serif";
         ctx.fillText(btn.label, btn.x + btn.width / 2, btn.y + btn.height / 2 + 1);
 
-        // Keyboard prompt hint
         ctx.fillStyle = PALETTE.parchmentMuted;
         ctx.font = "16px Georgia, 'Times New Roman', serif";
         ctx.fillText("Press ENTER or click START to begin", WIDTH / 2, 558);
-        ctx.restore();
-      }
-
-      function drawPlaying() {
-        // Placeholder active state canvas
-        ctx.save();
-        ctx.strokeStyle = PALETTE.brassDark;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(24, 24, WIDTH - 48, HEIGHT - 48);
-
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = PALETTE.parchment;
-        ctx.font = "28px Georgia, 'Times New Roman', serif";
-        ctx.fillText("STATE: PLAYING", WIDTH / 2, HEIGHT / 2 - 16);
-
-        ctx.fillStyle = PALETTE.brassLight;
-        ctx.font = "18px Georgia, 'Times New Roman', serif";
-        ctx.fillText("Orrery workspace initialized.", WIDTH / 2, HEIGHT / 2 + 22);
         ctx.restore();
       }
 
@@ -304,13 +732,11 @@
         ctx.save();
         ctx.fillStyle = "rgba(11, 16, 27, 0.85)";
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = PALETTE.brassLight;
         ctx.font = "bold 48px Georgia, 'Times New Roman', serif";
         ctx.fillText(title, WIDTH / 2, HEIGHT / 2 - 20);
-
         ctx.fillStyle = PALETTE.parchment;
         ctx.font = "22px Georgia, 'Times New Roman', serif";
         ctx.fillText(subtitle, WIDTH / 2, HEIGHT / 2 + 30);
@@ -318,7 +744,6 @@
       }
 
       function render() {
-        // Clear entire canvas
         ctx.fillStyle = PALETTE.canvasBg;
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
@@ -338,13 +763,8 @@
         }
       }
 
-      // --- Main requestAnimationFrame Loop ---
       function gameLoop(timestamp) {
-        if (!game.lastTime) {
-          game.lastTime = timestamp;
-        }
-
-        // Calculate delta-time in seconds, clamped to 0.1s to prevent spiral on tab switch
+        if (!game.lastTime) game.lastTime = timestamp;
         const dt = Math.min((timestamp - game.lastTime) / 1000, 0.1);
         game.lastTime = timestamp;
 
@@ -354,7 +774,6 @@
         requestAnimationFrame(gameLoop);
       }
 
-      // Boot the loop
       requestAnimationFrame(gameLoop);
     })();
   </script>
