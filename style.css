@@ -13,6 +13,8 @@ html, body {
   align-items: center;
   overflow: hidden;
   font-family: "Georgia", "Times New Roman", serif;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 #game-container {
@@ -26,7 +28,6 @@ html, body {
   background: radial-gradient(circle at center, #121926 0%, #070a12 85%);
 }
 
-/* Antique lighting vignette overlay */
 .brass-vignette {
   position: absolute;
   top: 0;
@@ -50,4 +51,5 @@ canvas {
   box-shadow: 0 0 48px rgba(0, 0, 0, 0.85), inset 0 0 32px rgba(212, 175, 55, 0.25);
   cursor: default;
   z-index: 1;
+  touch-action: none;
 }
