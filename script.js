@@ -1,218 +1,118 @@
-class OrrerySoundManager {
-  constructor() {
-    this.ctx = null;
-    this.isMuted = false;
-    this.isInitialized = false;
-    
-    // Continuous sound nodes
-    this.etchingNode = null;
-    this.etchingGain = null;
-    this.tideNode = null;
-    this.tideFilter = null;
-    this.tideGain = null;
-  }
-
-  init() {
-    if (this.isInitialized) return;
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    
-    this.ctx = new AudioCtx();
-    this.isInitialized = true;
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
-    }
-  }
-
-  // 1. Soft scratching/etching friction sound while nib draws
-  startEtching() {
-    if (!this.isInitialized || this.isMuted || this.etchingNode) return;
-    
-    // White noise buffer for friction
-    const bufferSize = this.ctx.sampleRate * 2;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-
-    this.etchingNode = this.ctx.createBufferSource();
-    this.etchingNode.buffer = buffer;
-    this.etchingNode.loop = true;
-
-    // Bandpass filter to sculpt stone/parchment friction texture
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 1400;
-    filter.Q.value = 2.5;
-
-    this.etchingGain = this.ctx.createGain();
-    this.etchingGain.gain.setValueAtTime(0.08, this.ctx.currentTime);
-
-    this.etchingNode.connect(filter);
-    filter.connect(this.etchingGain);
-    this.etchingGain.connect(this.ctx.destination);
-
-    this.etchingNode.start();
-  }
-
-  stopEtching() {
-    if (this.etchingNode) {
-      try {
-        this.etchingNode.stop();
-        this.etchingNode.disconnect();
-      } catch (e) {}
-      this.etchingNode = null;
-      this.etchingGain = null;
-    }
-  }
-
-  // 2. Clicking clockwork gear ticks when joints rotate
-  playGearTick() {
-    if (!this.isInitialized || this.isMuted) return;
-
-    const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(420, t);
-    osc.frequency.exponentialRampToValueAtTime(80, t + 0.03);
-
-    gain.gain.setValueAtTime(0.12, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
-
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
-
-    osc.start(t);
-    osc.stop(t + 0.04);
-  }
-
-  // 3. Low ambient whoosh that shifts pitch during EBB and FLOOD tides
-  updateTideWhoosh(force) {
-    if (!this.isInitialized || this.isMuted) return;
-    const t = this.ctx.currentTime;
-
-    if (!this.tideNode) {
-      const bufferSize = this.ctx.sampleRate * 3;
-      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = Math.random() * 2 - 1;
+// --- Enhanced Visual Systems: Dust Motes, Embers & Astrolabe Rings ---
+  const visualFX = {
+    dustMotes: [],
+    embers: [],
+    initParticles() {
+      this.dustMotes = [];
+      for (let i = 0; i < 35; i++) {
+        this.dustMotes.push({
+          x: Math.random() * WIDTH,
+          y: Math.random() * HEIGHT,
+          radius: 1 + Math.random() * 2,
+          speedY: -0.2 - Math.random() * 0.4,
+          speedX: (Math.random() - 0.5) * 0.3,
+          alpha: 0.15 + Math.random() * 0.4
+        });
       }
+    },
+    updateAndDrawDust(ctx, dt) {
+      ctx.save();
+      this.dustMotes.forEach(mote => {
+        mote.y += mote.speedY;
+        mote.x += mote.speedX + tideSystem.force * 0.2;
 
-      this.tideNode = this.ctx.createBufferSource();
-      this.tideNode.buffer = buffer;
-      this.tideNode.loop = true;
+        if (mote.y < 0) mote.y = HEIGHT;
+        if (mote.x < 0) mote.x = WIDTH;
+        if (mote.x > WIDTH) mote.x = 0;
 
-      this.tideFilter = this.ctx.createBiquadFilter();
-      this.tideFilter.type = 'lowpass';
-      this.tideFilter.frequency.value = 180;
+        ctx.beginPath();
+        ctx.arc(mote.x, mote.y, mote.radius, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.goldChalk;
+        ctx.globalAlpha = mote.alpha;
+        ctx.fill();
+      });
+      ctx.restore();
+    },
+    spawnEmbers(x, y) {
+      for (let i = 0; i < 2; i++) {
+        this.embers.push({
+          x: x + (Math.random() - 0.5) * 6,
+          y: y + (Math.random() - 0.5) * 6,
+          vx: (Math.random() - 0.5) * 20,
+          vy: -15 - Math.random() * 25,
+          life: 0.4 + Math.random() * 0.3,
+          maxLife: 0.7,
+          size: 1.5 + Math.random() * 2
+        });
+      }
+    },
+    updateAndDrawEmbers(ctx, dt) {
+      for (let i = this.embers.length - 1; i >= 0; i--) {
+        const e = this.embers[i];
+        e.x += e.vx * dt;
+        e.y += e.vy * dt;
+        e.life -= dt;
 
-      this.tideGain = this.ctx.createGain();
-      this.tideGain.gain.value = 0.04;
+        if (e.life <= 0) {
+          this.embers.splice(i, 1);
+          continue;
+        }
 
-      this.tideNode.connect(this.tideFilter);
-      this.tideFilter.connect(this.tideGain);
-      this.tideGain.connect(this.ctx.destination);
-
-      this.tideNode.start();
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.size, 0, Math.PI * 2);
+        ctx.fillStyle = "#ff7043";
+        ctx.shadowColor = "#ffca28";
+        ctx.shadowBlur = 8;
+        ctx.globalAlpha = Math.max(0, e.life / e.maxLife);
+        ctx.fill();
+        ctx.restore();
+      }
     }
+  };
 
-    const absForce = Math.abs(force);
-    const targetFreq = 120 + absForce * 320;
-    const targetGain = 0.02 + absForce * 0.09;
+  // Initialize particles on startup
+  visualFX.initParticles();
 
-    this.tideFilter.frequency.setTargetAtTime(targetFreq, t, 0.2);
-    this.tideGain.gain.setTargetAtTime(targetGain, t, 0.2);
+  // Procedural Brass Metallic Gradient Helper
+  function createProceduralBrassGradient(ctx, x1, y1, x2, y2) {
+    const grad = ctx.createLinearGradient(x1, y1, x2, y2);
+    grad.addColorStop(0, "#4d3b10");
+    grad.addColorStop(0.25, "#8c6d1f");
+    grad.addColorStop(0.5, "#d4af37");
+    grad.addColorStop(0.75, "#b59029");
+    grad.addColorStop(1, "#38290a");
+    return grad;
   }
 
-  // 4. Metallic clang and spring-recoil on planetary arm collisions
-  playCollisionClang() {
-    if (!this.isInitialized || this.isMuted) return;
-    const t = this.ctx.currentTime;
+  // Rotating Background Astrolabe Rings influenced by tide
+  function drawBackgroundAstrolabeRings(cx, cy, time) {
+    ctx.save();
+    const tideRotationOffset = tideSystem.timer * 0.15;
 
-    // Dual dissonant oscillators for metallic chime
-    [310, 415, 622].forEach(freq => {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
+    // Outer Ring
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(time * 0.08 + tideRotationOffset);
+    ctx.strokeStyle = "rgba(212, 175, 55, 0.14)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 160, 0, Math.PI * 2);
+    ctx.setLineDash([8, 12]);
+    ctx.stroke();
+    ctx.restore();
 
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(freq, t);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.4, t + 0.35);
+    // Inner Ring (Counter-rotating)
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-time * 0.12 - tideRotationOffset * 0.5);
+    ctx.strokeStyle = "rgba(100, 216, 203, 0.12)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 115, 0, Math.PI * 2);
+    ctx.setLineDash([6, 8]);
+    ctx.stroke();
+    ctx.restore();
 
-      gain.gain.setValueAtTime(0.15, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
-
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-
-      osc.start(t);
-      osc.stop(t + 0.4);
-    });
-
-    // Spring recoil noise burst
-    const bufferSize = this.ctx.sampleRate * 0.25;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.06));
-    }
-
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.value = 800;
-
-    const noiseGain = this.ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.25, t);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-
-    noise.connect(filter);
-    filter.connect(noiseGain);
-    noiseGain.connect(this.ctx.destination);
-
-    noise.start(t);
+    ctx.restore();
   }
-
-  // 5. Grand chime on blueprint / level completion
-  playCompletionChime() {
-    if (!this.isInitialized || this.isMuted) return;
-    const t = this.ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
-
-    notes.forEach((freq, idx) => {
-      const noteTime = t + idx * 0.12;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, noteTime);
-
-      gain.gain.setValueAtTime(0, noteTime);
-      gain.gain.linearRampToValueAtTime(0.2, noteTime + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, noteTime + 0.9);
-
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-
-      osc.start(noteTime);
-      osc.stop(noteTime + 0.95);
-    });
-  }
-}
-
-// Instantiate global sound manager
-window.orrerySound = new OrrerySoundManager();
-
-// Auto-initialize audio context on first user click or keypress
-['click', 'keydown', 'mousedown'].forEach(evt => {
-  window.addEventListener(evt, () => {
-    if (window.orrerySound && !window.orrerySound.isInitialized) {
-      window.orrerySound.init();
-    }
-  }, { once: true });
-});
