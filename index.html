@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orrery Pantograph — Tidal Current System</title>
+  <title>Orrery Pantograph — Planetary Arms & Retrograde Hazard System</title>
   <style>
     * {
       box-sizing: border-box;
@@ -94,7 +94,10 @@
         targetWallTraced: "rgba(255, 215, 0, 0.85)",
         tideFlood: "#4db6ac",
         tideEbb: "#e57373",
-        tideSlack: "#f4e8c1"
+        tideSlack: "#f4e8c1",
+        planetOrb1: "#ffb74d",
+        planetOrb2: "#ba68c8",
+        warningArc: "rgba(239, 83, 80, 0.45)"
       };
 
       const STATES = {
@@ -105,16 +108,15 @@
       };
 
       // --- Tidal Current System ---
-      // Smoothly cycles: FLOOD (+1) -> SLACK WATER (0) -> EBB (-1) -> SLACK WATER (0)
       const tideSystem = {
-        cycleDuration: 16.0,      // Total cycle length in seconds
-        timer: 0,                 // Current elapsed seconds in cycle
-        phase: "SLACK WATER",     // "FLOOD", "SLACK WATER", or "EBB"
-        force: 0,                 // Normalized current [-1.0 (Ebb) to +1.0 (Flood)]
-        slackThreshold: 0.22,     // Force magnitude below this counts as Slack Water
-        maxPrimaryDrift: 0.32,    // Peak angular drift on primary carrier (rad/s)
-        maxEpicycleDrift: 0.55,   // Peak angular drift on epicycle arm (rad/s)
-        particles: []             // Visual current stream motes
+        cycleDuration: 16.0,
+        timer: 0,
+        phase: "SLACK WATER",
+        force: 0,
+        slackThreshold: 0.22,
+        maxPrimaryDrift: 0.32,
+        maxEpicycleDrift: 0.55,
+        particles: []
       };
 
       function initTideParticles() {
@@ -132,10 +134,7 @@
       function updateTideSystem(dt) {
         tideSystem.timer = (tideSystem.timer + dt) % tideSystem.cycleDuration;
         const progress = (tideSystem.timer / tideSystem.cycleDuration) * Math.PI * 2;
-
-        // Smooth sinusoidal curve with flattened peaks and wider zero-crossings for natural slack windows
         const rawSin = Math.sin(progress);
-        // Apply cubic-blended curve so slack water holds steady briefly around 0
         tideSystem.force = Math.sign(rawSin) * Math.pow(Math.abs(rawSin), 1.45);
 
         if (tideSystem.force > tideSystem.slackThreshold) {
@@ -146,8 +145,6 @@
           tideSystem.phase = "SLACK WATER";
         }
 
-        // Update visual current motes:
-        // FLOOD pushes rightward/upward (+vx, -vy); EBB pulls leftward/downward (-vx, +vy)
         const baseSpeed = 140 * tideSystem.force;
         tideSystem.particles.forEach(p => {
           p.x += baseSpeed * p.speedFactor * dt;
@@ -159,6 +156,45 @@
           if (p.y < 0) p.y += HEIGHT;
         });
       }
+
+      // --- Rotating Planetary Arms & Retrograde Hazards ---
+      // Positioned between table and wall (center bridge area) and across the wall
+      const planetarySystem = {
+        arms: [
+          {
+            pivot: { x: 488, y: 220 },
+            radius: 95,
+            gearRadius: 28,
+            baseSpeed: 0.75,
+            retrogradeInterval: 9.0,  // Every 9 seconds enters retrograde
+            retrogradeDuration: 2.8,  // Lasts 2.8 seconds
+            color: PALETTE.planetOrb1
+          },
+          {
+            pivot: { x: 488, y: 530 },
+            radius: 110,
+            gearRadius: 32,
+            baseSpeed: -0.60,
+            retrogradeInterval: 11.0,
+            retrogradeDuration: 3.2,
+            color: PALETTE.planetOrb2
+          }
+        ],
+        // Compute effective angle with retrograde phase reversal
+        getArmAngle(arm, time) {
+          const cycleTime = time % arm.retrogradeInterval;
+          let speedMultiplier = 1.0;
+          
+          if (cycleTime >= arm.retrogradeInterval - arm.retrogradeDuration) {
+            // In retrograde phase: smooth deceleration, brief reversal (-1.4x), and resumption
+            const retroProgress = (cycleTime - (arm.retrogradeInterval - arm.retrogradeDuration)) / arm.retrogradeDuration;
+            // Sine wave dip from +1.0 down to -1.4 and back to +1.0
+            speedMultiplier = 1.0 - 2.4 * Math.sin(retroProgress * Math.PI);
+          }
+
+          return time * arm.baseSpeed * speedMultiplier;
+        }
+      };
 
       // --- Scoring & Target Path System ---
       const scoring = {
@@ -298,6 +334,7 @@
         scoring.completionPercent = 0;
         scoring.precisionPercent = 100;
         tideSystem.timer = 0;
+        game.elapsedTime = 0;
         initTideParticles();
         clearWallInkLayer();
         buildTargetWaypoints();
@@ -502,20 +539,15 @@
         game.elapsedTime += dt;
 
         if (game.state === STATES.PLAYING) {
-          // 1. Advance Tidal Current Cycle
           updateTideSystem(dt);
 
           const manualSpeed = 2.2;
           let moved = false;
 
-          // 2. Apply Tidal Current Angular Drift onto Pantograph Joints
-          // FLOOD (+force) pushes linkages rightward/upward; EBB (-force) pulls leftward/downward
           if (Math.abs(tideSystem.force) > 0.01) {
-            // Vector force direction: FLOOD = (+1, -0.45), EBB = (-1, +0.45)
             const fx = tideSystem.force;
             const fy = -tideSystem.force * 0.45;
 
-            // Project linear tidal push into angular torque on primary and epicycle arms
             const primaryTorque =
               (-Math.sin(mechanism.primaryAngle) * fx + Math.cos(mechanism.primaryAngle) * fy) *
               tideSystem.maxPrimaryDrift;
@@ -530,14 +562,12 @@
             moved = true;
           }
 
-          // 3. Apply Automatic Motor Drive if toggled
           if (mechanism.autoDrive) {
             mechanism.primaryAngle += mechanism.primarySpeed * dt;
             mechanism.epicycleAngle += mechanism.epicycleSpeed * dt;
             moved = true;
           }
 
-          // 4. Apply Player Counter-Steering (Keyboard)
           if (game.keys["KeyA"] || game.keys["ArrowLeft"]) {
             mechanism.primaryAngle -= manualSpeed * dt;
             moved = true;
@@ -555,10 +585,9 @@
             moved = true;
           }
 
-          // 5. Apply Continuous Mouse Counter-Steering if holding drag
           if (mechanism.isDragging) {
             solveMouseSteering(game.mouse.x, game.mouse.y);
-            moved = false; // already updated inside solveMouseSteering
+            moved = false;
           }
 
           if (moved) {
@@ -567,7 +596,7 @@
         }
       }
 
-      // --- Rendering Zones & Tide Gauges ---
+      // --- Rendering Zones & Planetary Hazards ---
       function drawDraftingTableZone() {
         const t = ZONES.table;
         ctx.save();
@@ -682,8 +711,79 @@
         ctx.restore();
       }
 
+      function drawPlanetaryArms() {
+        planetarySystem.arms.forEach((arm, idx) => {
+          const angle = planetarySystem.getArmAngle(arm, game.elapsedTime);
+          const orbX = arm.pivot.x + Math.cos(angle) * arm.radius;
+          const orbY = arm.pivot.y + Math.sin(angle) * arm.radius;
+
+          ctx.save();
+          // 1. Warning Sweep Arc showing upcoming sweep path
+          ctx.beginPath();
+          ctx.arc(arm.pivot.x, arm.pivot.y, arm.radius, angle, angle + Math.PI * 0.75);
+          ctx.strokeStyle = PALETTE.warningArc;
+          ctx.lineWidth = 3;
+          ctx.setLineDash([6, 6]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // 2. Brass Arm Rod
+          ctx.strokeStyle = PALETTE.brassDark;
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(arm.pivot.x, arm.pivot.y);
+          ctx.lineTo(orbX, orbY);
+          ctx.stroke();
+
+          ctx.strokeStyle = PALETTE.brassLight;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(arm.pivot.x, arm.pivot.y);
+          ctx.lineTo(orbX, orbY);
+          ctx.stroke();
+
+          // 3. Central Pivot Gear
+          ctx.beginPath();
+          ctx.arc(arm.pivot.x, arm.pivot.y, arm.gearRadius, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.stoneBase;
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = PALETTE.brassLight;
+          ctx.stroke();
+
+          // Gear teeth hints
+          for (let t = 0; t < 8; t++) {
+            const ta = (t / 8) * Math.PI * 2 + game.elapsedTime * 0.4;
+            const tx = arm.pivot.x + Math.cos(ta) * (arm.gearRadius + 4);
+            const ty = arm.pivot.y + Math.sin(ta) * (arm.gearRadius + 4);
+            ctx.beginPath();
+            ctx.arc(tx, ty, 3, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.brassDark;
+            ctx.fill();
+          }
+
+          // 4. Glowing Celestial Orb at Tip
+          ctx.beginPath();
+          ctx.arc(orbX, orbY, 12, 0, Math.PI * 2);
+          ctx.fillStyle = arm.color;
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = PALETTE.parchment;
+          ctx.stroke();
+
+          // Orb Glow
+          ctx.beginPath();
+          ctx.arc(orbX, orbY, 20, 0, Math.PI * 2);
+          ctx.strokeStyle = arm.color;
+          ctx.globalAlpha = 0.45;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.restore();
+        });
+      }
+
       function drawTidalCurrentOverlayAndGauge() {
-        // 1. Subtle Ambient Current Flow Lines across the workspace
         const absForce = Math.abs(tideSystem.force);
         if (absForce > 0.05) {
           ctx.save();
@@ -705,7 +805,6 @@
           ctx.restore();
         }
 
-        // 2. Brass Tidal Gauge Widget (Top-Right of Monumental Wall)
         const gx = ZONES.wall.x + ZONES.wall.w - 292;
         const gy = ZONES.wall.y + 18;
         const gw = 268;
@@ -718,7 +817,6 @@
         ctx.lineWidth = tideSystem.phase === "SLACK WATER" ? 2 : 1;
         ctx.strokeRect(gx, gy, gw, gh);
 
-        // Phase Title & Drift Direction Hint
         let phaseColor = PALETTE.tideSlack;
         let arrowText = "• NEUTRAL •";
         if (tideSystem.phase === "FLOOD") {
@@ -739,26 +837,22 @@
         ctx.textAlign = "right";
         ctx.fillText(arrowText, gx + gw - 12, gy + 20);
 
-        // Bipolar Tide Meter Bar (Left = EBB [-1], Center = SLACK [0], Right = FLOOD [+1])
         const barX = gx + 12;
         const barY = gy + 30;
         const barW = gw - 24;
         const barH = 12;
         const centerX = barX + barW / 2;
 
-        // Track background
         ctx.fillStyle = "#090d16";
         ctx.fillRect(barX, barY, barW, barH);
         ctx.strokeStyle = PALETTE.brassDeep;
         ctx.lineWidth = 1;
         ctx.strokeRect(barX, barY, barW, barH);
 
-        // Slack Water Safe Zone Band in center
         const slackHalfW = (barW / 2) * tideSystem.slackThreshold;
         ctx.fillStyle = "rgba(244, 232, 193, 0.16)";
         ctx.fillRect(centerX - slackHalfW, barY, slackHalfW * 2, barH);
 
-        // Active Current Needle / Fill
         const fillW = (barW / 2) * tideSystem.force;
         ctx.fillStyle = phaseColor;
         if (fillW >= 0) {
@@ -767,7 +861,6 @@
           ctx.fillRect(centerX + fillW, barY + 1, -fillW, barH - 2);
         }
 
-        // Center zero-tick mark
         ctx.strokeStyle = PALETTE.parchment;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -923,6 +1016,9 @@
         drawDraftingTableZone();
         drawStoneBrassWallZone();
         drawTargetWaypointsOnWall();
+
+        // Render Rotating Planetary Arms & Retrograde Hazards between zones / on wall
+        drawPlanetaryArms();
 
         // Blit Wall Chalk Layer
         ctx.drawImage(wallInkCanvas, ZONES.wall.x, ZONES.wall.y);
@@ -1090,7 +1186,7 @@
 
         ctx.fillStyle = PALETTE.parchmentMuted;
         ctx.font = "italic 22px Georgia, 'Times New Roman', serif";
-        ctx.fillText("Celestial Mechanics & Tidal Drafting Instrument", WIDTH / 2, 362);
+        ctx.fillText("Celestial Mechanics, Tides & Planetary Hazards", WIDTH / 2, 362);
 
         const btn = game.startButton;
         const isHovered = game.mouse.hoveredButton;
