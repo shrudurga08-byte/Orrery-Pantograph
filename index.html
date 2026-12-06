@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orrery Pantograph — Drafting Table, Stone Wall & Off-Screen Ink Layer</title>
+  <title>Orrery Pantograph — Scoring & Accuracy System</title>
   <style>
     * {
       box-sizing: border-box;
@@ -64,7 +64,7 @@
         wall: { x: 504, y: 24, w: WIDTH - 528, h: HEIGHT - 48 } // Right Stone/Brass Wall
       };
 
-      // Off-screen Canvas for Persistent Wall Ink/Chalk Layer (1:1 mapped to ZONES.wall)
+      // Off-screen Canvas for Persistent Wall Ink/Chalk Layer
       const wallInkCanvas = document.createElement("canvas");
       wallInkCanvas.width = ZONES.wall.w;
       wallInkCanvas.height = ZONES.wall.h;
@@ -74,16 +74,13 @@
       const PALETTE = {
         bgDark: "#0b101b",
         canvasBg: "#0f1626",
-        // Left Drafting Table & Blueprint
         woodFrame: "#2b1d12",
         woodTrim: "#4a321f",
         blueprintPaper: "#132238",
         blueprintGrid: "rgba(100, 216, 203, 0.12)",
-        // Right Stone & Brass Wall
         stoneBase: "#181d26",
         stoneBlockAlt: "#1c222d",
         stoneMortar: "rgba(10, 14, 20, 0.75)",
-        // Metals & Inks
         brassLight: "#d4af37",
         brassDark: "#8c6d1f",
         brassDeep: "#4d3b10",
@@ -91,8 +88,10 @@
         parchmentMuted: "rgba(244, 232, 193, 0.65)",
         cyanTrace: "#64d8cb",
         goldChalk: "#f6dfa4",
+        goldTraced: "#ffd700",
         targetOutline: "rgba(244, 232, 193, 0.28)",
-        targetWallOutline: "rgba(212, 175, 55, 0.24)"
+        targetWallUntraced: "rgba(212, 175, 55, 0.28)",
+        targetWallTraced: "rgba(255, 215, 0, 0.85)"
       };
 
       const STATES = {
@@ -102,36 +101,42 @@
         GAME_OVER: "GAME_OVER"
       };
 
-      // --- Target Celestial Motif (Parametric Rose / Astrolabe Star) ---
-      // Defined in Miniature Blueprint local coordinates relative to mechanism.hub,
-      // then mapped 1:3 through the fulcrum onto the Giant Wall!
-      const targetPattern = {
-        pointsBlueprint: [],
-        pointsWall: []
+      // --- Scoring & Target Path System ---
+      const scoring = {
+        completionPercent: 0,
+        precisionPercent: 100,
+        totalInkSamples: 0,
+        accurateInkSamples: 0,
+        toleranceRadius: 22, // Pixel tolerance on wall for matching target waypoints
+        inkToleranceRadius: 28 // Tolerance for penalizing stray ink outside target
       };
 
-      function buildTargetPattern() {
-        targetPattern.pointsBlueprint = [];
-        targetPattern.pointsWall = [];
+      const targetPattern = {
+        waypointsBlueprint: [],
+        waypointsWall: []
+      };
 
-        const steps = 180;
+      function buildTargetWaypoints() {
+        targetPattern.waypointsBlueprint = [];
+        targetPattern.waypointsWall = [];
+
+        const steps = 120;
         const baseR = 52;
         const lobeAmp = 26;
         const lobes = 5;
 
-        for (let i = 0; i <= steps; i++) {
+        for (let i = 0; i < steps; i++) {
           const t = (i / steps) * Math.PI * 2;
-          // Epitrochoid / 5-petal celestial rosette
           const r = baseR + lobeAmp * Math.cos(lobes * t);
           const bx = mechanism.hub.x + Math.cos(t) * r;
           const by = mechanism.hub.y + Math.sin(t) * r;
 
-          // Exact 1:3 inverted mapping through the fixed fulcrum onto the giant wall
+          // 1:3 inverted mapping through fixed fulcrum onto giant wall
           const wx = mechanism.fulcrum.x - mechanism.scaleRatio * (bx - mechanism.fulcrum.x);
           const wy = mechanism.fulcrum.y - mechanism.scaleRatio * (by - mechanism.fulcrum.y);
 
-          targetPattern.pointsBlueprint.push({ x: bx, y: by });
-          targetPattern.pointsWall.push({ x: wx, y: wy });
+          targetPattern.waypointsBlueprint.push({ x: bx, y: by, traced: false });
+          targetPattern.waypointsWall.push({ x: wx, y: wy, traced: false });
         }
       }
 
@@ -176,6 +181,13 @@
           width: 260,
           height: 58,
           label: "START"
+        },
+        restartButton: {
+          x: WIDTH / 2 - 130,
+          y: 450,
+          width: 260,
+          height: 58,
+          label: "RECALIBRATE"
         }
       };
 
@@ -185,7 +197,6 @@
       }
 
       function stampChalkStrokeOnWall(x1, y1, x2, y2) {
-        // Convert world canvas coordinates to off-screen wall canvas local coordinates
         const lx1 = x1 - ZONES.wall.x;
         const ly1 = y1 - ZONES.wall.y;
         const lx2 = x2 - ZONES.wall.x;
@@ -195,7 +206,6 @@
         wallInkCtx.lineCap = "round";
         wallInkCtx.lineJoin = "round";
 
-        // Outer soft chalk dust glow
         wallInkCtx.beginPath();
         wallInkCtx.moveTo(lx1, ly1);
         wallInkCtx.lineTo(lx2, ly2);
@@ -203,22 +213,12 @@
         wallInkCtx.lineWidth = 9;
         wallInkCtx.stroke();
 
-        // Core luminous gold/chalk pigment line
         wallInkCtx.beginPath();
         wallInkCtx.moveTo(lx1, ly1);
         wallInkCtx.lineTo(lx2, ly2);
         wallInkCtx.strokeStyle = PALETTE.goldChalk;
         wallInkCtx.lineWidth = 3.5;
         wallInkCtx.stroke();
-
-        // Subtle stone grain texture speckles along stroke
-        const dist = Math.hypot(lx2 - lx1, ly2 - ly1);
-        if (dist > 0.5) {
-          wallInkCtx.fillStyle = "rgba(255, 248, 225, 0.55)";
-          const mx = (lx1 + lx2) * 0.5 + (Math.random() - 0.5) * 3;
-          const my = (ly1 + ly2) * 0.5 + (Math.random() - 0.5) * 3;
-          wallInkCtx.fillRect(mx, my, 1.5, 1.5);
-        }
 
         wallInkCtx.restore();
       }
@@ -238,8 +238,12 @@
         mechanism.epicycleAngle = Math.PI / 3;
         mechanism.stylusTrail = [];
         mechanism.joints.prevNib = null;
+        scoring.totalInkSamples = 0;
+        scoring.accurateInkSamples = 0;
+        scoring.completionPercent = 0;
+        scoring.precisionPercent = 100;
         clearWallInkLayer();
-        buildTargetPattern();
+        buildTargetWaypoints();
         updateForwardKinematics(false);
       }
 
@@ -264,21 +268,19 @@
       window.addEventListener("keydown", (e) => {
         game.keys[e.code] = true;
 
-        if (e.key === "Enter" && game.state === STATES.MENU) {
+        if (e.key === "Enter" && (game.state === STATES.MENU || game.state === STATES.LEVEL_COMPLETE || game.state === STATES.GAME_OVER)) {
           setState(STATES.PLAYING);
         } else if (game.state === STATES.PLAYING) {
           if (e.code === "Space") {
             e.preventDefault();
             mechanism.penDown = !mechanism.penDown;
-            // Reset prevNib so lifting & lowering doesn't connect distant points
             mechanism.joints.prevNib = mechanism.penDown
               ? { x: mechanism.joints.nib.x, y: mechanism.joints.nib.y }
               : null;
           } else if (e.code === "KeyM") {
             mechanism.autoDrive = !mechanism.autoDrive;
           } else if (e.code === "KeyC") {
-            mechanism.stylusTrail = [];
-            clearWallInkLayer();
+            resetMechanism();
           }
         }
       });
@@ -295,6 +297,10 @@
 
         if (game.state === STATES.MENU) {
           if (isPointInRect(pos.x, pos.y, game.startButton)) {
+            setState(STATES.PLAYING);
+          }
+        } else if (game.state === STATES.LEVEL_COMPLETE || game.state === STATES.GAME_OVER) {
+          if (isPointInRect(pos.x, pos.y, game.restartButton)) {
             setState(STATES.PLAYING);
           }
         } else if (game.state === STATES.PLAYING) {
@@ -316,6 +322,9 @@
         if (game.state === STATES.MENU) {
           game.mouse.hoveredButton = isPointInRect(pos.x, pos.y, game.startButton);
           canvas.style.cursor = game.mouse.hoveredButton ? "pointer" : "default";
+        } else if (game.state === STATES.LEVEL_COMPLETE || game.state === STATES.GAME_OVER) {
+          game.mouse.hoveredButton = isPointInRect(pos.x, pos.y, game.restartButton);
+          canvas.style.cursor = game.mouse.hoveredButton ? "pointer" : "default";
         } else if (game.state === STATES.PLAYING && mechanism.isDragging) {
           solveMouseSteering(pos.x, pos.y);
         }
@@ -330,7 +339,6 @@
         }
       });
 
-      // --- Inverse Kinematics / Angular Steering toward Mouse ---
       function solveMouseSteering(mx, my) {
         const { hub, primaryRadius } = mechanism;
         const dx = mx - hub.x;
@@ -358,7 +366,7 @@
         updateForwardKinematics(true);
       }
 
-      // --- Forward Kinematics ---
+      // --- Forward Kinematics & Scoring Evaluation ---
       function updateForwardKinematics(allowInk = true) {
         const { hub, primaryRadius, epicycleRadius, primaryAngle, epicycleAngle, fulcrum, scaleRatio, joints } = mechanism;
 
@@ -369,14 +377,12 @@
         joints.stylus.x = joints.carrierPin.x + Math.cos(totalEpicycleAngle) * epicycleRadius;
         joints.stylus.y = joints.carrierPin.y + Math.sin(totalEpicycleAngle) * epicycleRadius;
 
-        // 1:3 Pantograph Inversion & Magnification through Fixed Brass Fulcrum
         const vx = joints.stylus.x - fulcrum.x;
         const vy = joints.stylus.y - fulcrum.y;
 
         joints.nib.x = fulcrum.x - scaleRatio * vx;
         joints.nib.y = fulcrum.y - scaleRatio * vy;
 
-        // Pantograph Scissor Truss Joints
         const pdx = joints.nib.x - joints.stylus.x;
         const pdy = joints.nib.y - joints.stylus.y;
         const dist = Math.hypot(pdx, pdy) || 1;
@@ -390,24 +396,48 @@
         joints.pantographElbowB.x = fulcrum.x + pdx * 0.5 - nx * (trussOffset * 1.4);
         joints.pantographElbowB.y = fulcrum.y + pdy * 0.5 - ny * (trussOffset * 1.4);
 
-        // Record short stylus guide trail on miniature blueprint
         if (allowInk) {
           mechanism.stylusTrail.push({ x: joints.stylus.x, y: joints.stylus.y });
           if (mechanism.stylusTrail.length > mechanism.maxStylusTrail) {
             mechanism.stylusTrail.shift();
           }
 
-          // Persist stroke directly onto off-screen Giant Wall canvas when pen is down
           if (mechanism.penDown) {
             if (joints.prevNib) {
-              stampChalkStrokeOnWall(
-                joints.prevNib.x,
-                joints.prevNib.y,
-                joints.nib.x,
-                joints.nib.y
-              );
+              stampChalkStrokeOnWall(joints.prevNib.x, joints.prevNib.y, joints.nib.x, joints.nib.y);
             }
             joints.prevNib = { x: joints.nib.x, y: joints.nib.y };
+
+            // --- Evaluate Accuracy & Metrics ---
+            scoring.totalInkSamples++;
+            let nearWaypoint = false;
+            const tol = scoring.toleranceRadius;
+
+            targetPattern.waypointsWall.forEach(wp => {
+              const d = Math.hypot(joints.nib.x - wp.x, joints.nib.y - wp.y);
+              if (d <= tol) {
+                wp.traced = true;
+                nearWaypoint = true;
+              }
+            });
+
+            if (nearWaypoint) {
+              scoring.accurateInkSamples++;
+            }
+
+            // Compute Completion %
+            const tracedCount = targetPattern.waypointsWall.filter(wp => wp.traced).length;
+            scoring.completionPercent = Math.round((tracedCount / targetPattern.waypointsWall.length) * 100);
+
+            // Compute Precision %
+            if (scoring.totalInkSamples > 0) {
+              scoring.precisionPercent = Math.round((scoring.accurateInkSamples / scoring.totalInkSamples) * 100);
+            }
+
+            // Check Win Condition
+            if (scoring.completionPercent >= 92 && game.state === STATES.PLAYING) {
+              game.state = STATES.LEVEL_COMPLETE;
+            }
           } else {
             joints.prevNib = null;
           }
@@ -451,21 +481,17 @@
         }
       }
 
-      // --- Environment & Architectural Zone Renderers ---
+      // --- Rendering Zones ---
       function drawDraftingTableZone() {
         const t = ZONES.table;
-
-        // Mahogany / Walnut Drafting Table Base
         ctx.save();
         ctx.fillStyle = PALETTE.woodFrame;
         ctx.fillRect(t.x, t.y, t.w, t.h);
 
-        // Beveled wooden tabletop border
         ctx.strokeStyle = PALETTE.woodTrim;
         ctx.lineWidth = 8;
         ctx.strokeRect(t.x + 4, t.y + 4, t.w - 8, t.h - 8);
 
-        // Brass corner brackets on drafting table
         ctx.fillStyle = PALETTE.brassDark;
         const cornerSize = 18;
         ctx.fillRect(t.x, t.y, cornerSize, cornerSize);
@@ -473,12 +499,10 @@
         ctx.fillRect(t.x, t.y + t.h - cornerSize, cornerSize, cornerSize);
         ctx.fillRect(t.x + t.w - cornerSize, t.y + t.h - cornerSize, cornerSize, cornerSize);
 
-        // Pinned Miniature Blueprint Sheet inside the drafting table
         const bp = { x: t.x + 22, y: t.y + 42, w: t.w - 44, h: t.h - 94 };
         ctx.fillStyle = PALETTE.blueprintPaper;
         ctx.fillRect(bp.x, bp.y, bp.w, bp.h);
 
-        // Fine cyan drafting grid on blueprint
         ctx.strokeStyle = PALETTE.blueprintGrid;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -492,25 +516,25 @@
         }
         ctx.stroke();
 
-        // Blueprint double border & corner drafting pins
         ctx.strokeStyle = "rgba(100, 216, 203, 0.45)";
         ctx.lineWidth = 1.5;
         ctx.strokeRect(bp.x + 6, bp.y + 6, bp.w - 12, bp.h - 12);
 
-        const pins = [
-          [bp.x + 12, bp.y + 12],
-          [bp.x + bp.w - 12, bp.y + 12],
-          [bp.x + 12, bp.y + bp.h - 12],
-          [bp.x + bp.w - 12, bp.y + bp.h - 12]
-        ];
-        pins.forEach(([px, py]) => {
+        // Render target outline on blueprint
+        if (targetPattern.waypointsBlueprint.length > 1) {
           ctx.beginPath();
-          ctx.arc(px, py, 4, 0, Math.PI * 2);
-          ctx.fillStyle = PALETTE.brassLight;
-          ctx.fill();
-        });
+          ctx.moveTo(targetPattern.waypointsBlueprint[0].x, targetPattern.waypointsBlueprint[0].y);
+          for (let i = 1; i < targetPattern.waypointsBlueprint.length; i++) {
+            ctx.lineTo(targetPattern.waypointsBlueprint[i].x, targetPattern.waypointsBlueprint[i].y);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = PALETTE.targetOutline;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
 
-        // Header Label
         ctx.fillStyle = PALETTE.parchment;
         ctx.font = "bold 13px Georgia, serif";
         ctx.fillText("DRAFTING TABLE  •  MINIATURE BLUEPRINT (1x)", t.x + 24, t.y + 28);
@@ -519,13 +543,10 @@
 
       function drawStoneBrassWallZone() {
         const w = ZONES.wall;
-
         ctx.save();
-        // Base Stone Slab Fill
         ctx.fillStyle = PALETTE.stoneBase;
         ctx.fillRect(w.x, w.y, w.w, w.h);
 
-        // Ashlar Masonry Stone Block Pattern
         const rowH = 84;
         const colW = 148;
         ctx.strokeStyle = PALETTE.stoneMortar;
@@ -552,84 +573,47 @@
           }
         }
 
-        // Heavy Antique Brass Architectural Frame & Riveted Trim
         ctx.strokeStyle = PALETTE.brassDark;
         ctx.lineWidth = 6;
         ctx.strokeRect(w.x + 3, w.y + 3, w.w - 6, w.h - 6);
-
         ctx.strokeStyle = PALETTE.brassLight;
         ctx.lineWidth = 1.5;
         ctx.strokeRect(w.x + 12, w.y + 12, w.w - 24, w.h - 24);
 
-        // Decorative Brass Corner Medallions on Wall
-        const corners = [
-          [w.x + 12, w.y + 12],
-          [w.x + w.w - 12, w.y + 12],
-          [w.x + 12, w.y + w.h - 12],
-          [w.x + w.w - 12, w.y + w.h - 12]
-        ];
-        corners.forEach(([cx, cy]) => {
-          ctx.beginPath();
-          ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-          ctx.fillStyle = PALETTE.brassDark;
-          ctx.fill();
-          ctx.strokeStyle = PALETTE.brassLight;
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        });
-
-        // Engraved Brass Plaque Header
+        // Header Plaque
         ctx.fillStyle = "rgba(11, 16, 27, 0.85)";
-        ctx.fillRect(w.x + 24, w.y + 18, 360, 24);
+        ctx.fillRect(w.x + 24, w.y + 18, 430, 24);
         ctx.strokeStyle = PALETTE.brassDark;
         ctx.lineWidth = 1;
-        ctx.strokeRect(w.x + 24, w.y + 18, 360, 24);
+        ctx.strokeRect(w.x + 24, w.y + 18, 430, 24);
 
         ctx.fillStyle = PALETTE.brassLight;
         ctx.font = "bold 13px Georgia, serif";
-        ctx.fillText("MONUMENTAL STONE & BRASS WALL (3x SCALE)", w.x + 36, w.y + 34);
+        ctx.fillText(`WALL (3x)  •  COMPLETION: ${scoring.completionPercent}%  •  PRECISION: ${scoring.precisionPercent}%`, w.x + 32, w.y + 34);
         ctx.restore();
       }
 
-      function drawTargetOutlines() {
-        // 1. Faint Target Outline on Miniature Blueprint (Left)
-        if (targetPattern.pointsBlueprint.length > 1) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(targetPattern.pointsBlueprint[0].x, targetPattern.pointsBlueprint[0].y);
-          for (let i = 1; i < targetPattern.pointsBlueprint.length; i++) {
-            ctx.lineTo(targetPattern.pointsBlueprint[i].x, targetPattern.pointsBlueprint[i].y);
-          }
-          ctx.closePath();
-          ctx.strokeStyle = PALETTE.targetOutline;
-          ctx.lineWidth = 2;
-          ctx.setLineDash([5, 5]);
-          ctx.stroke();
-          ctx.restore();
-        }
+      function drawTargetWaypointsOnWall() {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(ZONES.wall.x + 14, ZONES.wall.y + 14, ZONES.wall.w - 28, ZONES.wall.h - 28);
+        ctx.clip();
 
-        // 2. Faint Target Outline on Giant Stone Wall (Right, clipped to wall bounds)
-        if (targetPattern.pointsWall.length > 1) {
-          ctx.save();
+        targetPattern.waypointsWall.forEach(wp => {
           ctx.beginPath();
-          ctx.rect(ZONES.wall.x + 14, ZONES.wall.y + 14, ZONES.wall.w - 28, ZONES.wall.h - 28);
-          ctx.clip();
+          ctx.arc(wp.x, wp.y, wp.traced ? 7 : 5, 0, Math.PI * 2);
+          ctx.fillStyle = wp.traced ? PALETTE.targetWallTraced : PALETTE.targetWallUntraced;
+          ctx.fill();
 
-          ctx.beginPath();
-          ctx.moveTo(targetPattern.pointsWall[0].x, targetPattern.pointsWall[0].y);
-          for (let i = 1; i < targetPattern.pointsWall.length; i++) {
-            ctx.lineTo(targetPattern.pointsWall[i].x, targetPattern.pointsWall[i].y);
+          if (wp.traced) {
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
           }
-          ctx.closePath();
-          ctx.strokeStyle = PALETTE.targetWallOutline;
-          ctx.lineWidth = 5;
-          ctx.setLineDash([12, 10]);
-          ctx.stroke();
-          ctx.restore();
-        }
+        });
+        ctx.restore();
       }
 
-      // --- Mechanical Component Helpers ---
       function drawGear(cx, cy, outerRadius, teeth, angle, fill, stroke) {
         ctx.save();
         ctx.translate(cx, cy);
@@ -751,41 +735,19 @@
       function drawPlaying() {
         const { hub, fulcrum, joints, primaryRadius } = mechanism;
 
-        // 1. Render Split Architectural Zones
         drawDraftingTableZone();
         drawStoneBrassWallZone();
+        drawTargetWaypointsOnWall();
 
-        // 2. Render Faint Target Outlines on Both Blueprint & Giant Wall
-        drawTargetOutlines();
-
-        // 3. Blit the Off-Screen Persistent Ink/Chalk Layer onto the Giant Wall
+        // Blit Wall Chalk Layer
         ctx.drawImage(wallInkCanvas, ZONES.wall.x, ZONES.wall.y);
 
-        // 4. Render Stylus Guide Trail on Blueprint
         drawStylusTrail();
 
-        // 5. Render Primary Carrier Gear & Epicycle Gear
-        drawGear(
-          hub.x,
-          hub.y,
-          primaryRadius,
-          28,
-          mechanism.primaryAngle,
-          "rgba(140, 109, 31, 0.28)",
-          PALETTE.brassLight
-        );
+        // Gears & Linkages
+        drawGear(hub.x, hub.y, primaryRadius, 28, mechanism.primaryAngle, "rgba(140, 109, 31, 0.28)", PALETTE.brassLight);
+        drawGear(joints.carrierPin.x, joints.carrierPin.y, 24, 14, mechanism.primaryAngle + mechanism.epicycleAngle, "rgba(212, 175, 55, 0.35)", PALETTE.parchment);
 
-        drawGear(
-          joints.carrierPin.x,
-          joints.carrierPin.y,
-          24,
-          14,
-          mechanism.primaryAngle + mechanism.epicycleAngle,
-          "rgba(212, 175, 55, 0.35)",
-          PALETTE.parchment
-        );
-
-        // 6. Render Brass Linkage Arms & Pantograph Truss
         drawBrassLinkageBar(hub.x, hub.y, joints.carrierPin.x, joints.carrierPin.y, 12, false);
         drawBrassLinkageBar(joints.carrierPin.x, joints.carrierPin.y, joints.stylus.x, joints.stylus.y, 10, true);
 
@@ -797,7 +759,7 @@
         drawBrassLinkageBar(joints.stylus.x, joints.stylus.y, fulcrum.x, fulcrum.y, 11, true);
         drawBrassLinkageBar(fulcrum.x, fulcrum.y, joints.nib.x, joints.nib.y, 13, true);
 
-        // 7. Render Brass Bridge & Fulcrum Pedestal Connecting Both Zones
+        // Fulcrum Base
         ctx.save();
         ctx.beginPath();
         ctx.arc(fulcrum.x, fulcrum.y, 20, 0, Math.PI * 2);
@@ -813,14 +775,13 @@
         ctx.fillText("1:3 PIVOT", fulcrum.x, fulcrum.y + 34);
         ctx.restore();
 
-        // 8. Joint Rivets & End-Effectors
         drawRivet(hub.x, hub.y, 8);
         drawRivet(joints.carrierPin.x, joints.carrierPin.y, 6);
         drawRivet(joints.pantographElbowA.x, joints.pantographElbowA.y, 5);
         drawRivet(joints.pantographElbowB.x, joints.pantographElbowB.y, 5);
         drawRivet(fulcrum.x, fulcrum.y, 7);
 
-        // Blueprint Tracing Stylus
+        // Stylus
         ctx.save();
         ctx.beginPath();
         ctx.arc(joints.stylus.x, joints.stylus.y, mechanism.isDragging ? 9 : 7, 0, Math.PI * 2);
@@ -831,7 +792,7 @@
         ctx.stroke();
         ctx.restore();
 
-        // Giant Wall Nib (Engaged vs. Lifted Visual State)
+        // Nib
         ctx.save();
         const nibRadius = mechanism.penDown ? 12 : 8;
         ctx.beginPath();
@@ -863,7 +824,7 @@
         }
         ctx.restore();
 
-        // 9. Footer Telemetry & Controls Bar
+        // Footer Telemetry HUD
         ctx.save();
         ctx.fillStyle = "rgba(11, 16, 27, 0.9)";
         ctx.fillRect(36, HEIGHT - 62, WIDTH - 72, 28);
@@ -874,10 +835,8 @@
         ctx.fillStyle = PALETTE.parchment;
         ctx.font = "13px Georgia, serif";
         ctx.textAlign = "left";
-        const penLabel = mechanism.penDown ? "NIB: PRESSED TO WALL" : "NIB: LIFTED";
-        const modeLabel = mechanism.autoDrive ? "MOTOR: ON" : "MANUAL STEERING";
         ctx.fillText(
-          `${modeLabel}   |   ${penLabel}   |   OFF-SCREEN WALL LAYER ACTIVE`,
+          `COMPLETION: ${scoring.completionPercent}%   |   PRECISION: ${scoring.precisionPercent}%   |   ${mechanism.penDown ? "PEN DOWN" : "PEN UP"}`,
           50,
           HEIGHT - 44
         );
@@ -885,14 +844,14 @@
         ctx.textAlign = "right";
         ctx.fillStyle = PALETTE.brassLight;
         ctx.fillText(
-          "[DRAG BLUEPRINT / SPACE] Draw Chalk   •   [W/S/A/D] Fine-Tune   •   [M] Motor   •   [C] Wipe Wall",
+          "[DRAG / SPACE] Draw   •   [W/S/A/D] Fine-Tune   •   [M] Motor   •   [C] Reset",
           WIDTH - 50,
           HEIGHT - 44
         );
         ctx.restore();
       }
 
-      // --- Title Screen & Overlays ---
+      // --- Title & Completion Overlays ---
       function drawDecorativeOrrery(cx, cy, time) {
         ctx.save();
         ctx.translate(cx, cy);
@@ -943,7 +902,7 @@
 
         ctx.fillStyle = PALETTE.parchmentMuted;
         ctx.font = "italic 22px Georgia, 'Times New Roman', serif";
-        ctx.fillText("Celestial Mechanics & Drafting Instrument", WIDTH / 2, 362);
+        ctx.fillText("Celestial Mechanics & Precision Tracing", WIDTH / 2, 362);
 
         const btn = game.startButton;
         const isHovered = game.mouse.hoveredButton;
@@ -964,18 +923,33 @@
         ctx.restore();
       }
 
-      function drawOverlayState(title, subtitle) {
+      function drawLevelComplete() {
         ctx.save();
-        ctx.fillStyle = "rgba(11, 16, 27, 0.85)";
+        ctx.fillStyle = "rgba(11, 16, 27, 0.9)";
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = PALETTE.brassLight;
         ctx.font = "bold 48px Georgia, 'Times New Roman', serif";
-        ctx.fillText(title, WIDTH / 2, HEIGHT / 2 - 20);
+        ctx.fillText("ALIGNMENT CALIBRATED", WIDTH / 2, HEIGHT / 2 - 60);
+
         ctx.fillStyle = PALETTE.parchment;
-        ctx.font = "22px Georgia, 'Times New Roman', serif";
-        ctx.fillText(subtitle, WIDTH / 2, HEIGHT / 2 + 30);
+        ctx.font = "24px Georgia, 'Times New Roman', serif";
+        ctx.fillText(`Completion: ${scoring.completionPercent}%   |   Precision: ${scoring.precisionPercent}%`, WIDTH / 2, HEIGHT / 2);
+
+        const btn = game.restartButton;
+        const isHovered = game.mouse.hoveredButton;
+
+        ctx.fillStyle = isHovered ? PALETTE.brassDark : "rgba(15, 22, 38, 0.9)";
+        ctx.fillRect(btn.x, btn.y, btn.width, btn.height);
+        ctx.strokeStyle = isHovered ? PALETTE.parchment : PALETTE.brassLight;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(btn.x, btn.y, btn.width, btn.height);
+
+        ctx.fillStyle = isHovered ? PALETTE.parchment : PALETTE.brassLight;
+        ctx.font = "bold 20px Georgia, 'Times New Roman', serif";
+        ctx.fillText(btn.label, btn.x + btn.width / 2, btn.y + btn.height / 2 + 1);
         ctx.restore();
       }
 
@@ -991,10 +965,11 @@
             drawPlaying();
             break;
           case STATES.LEVEL_COMPLETE:
-            drawOverlayState("ALIGNMENT COMPLETE", "Celestial trajectory calibrated.");
+            drawPlaying(); // Keep background state visible behind modal
+            drawLevelComplete();
             break;
           case STATES.GAME_OVER:
-            drawOverlayState("MECHANISM JAMMED", "Trajectory out of phase.");
+            drawLevelComplete();
             break;
         }
       }
