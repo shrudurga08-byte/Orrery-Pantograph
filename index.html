@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orrery Pantograph — Planetary Arms & Retrograde Hazard System</title>
+  <title>Orrery Pantograph — Planetary Collision & Mechanical Jam System</title>
   <style>
     * {
       box-sizing: border-box;
@@ -97,7 +97,9 @@
         tideSlack: "#f4e8c1",
         planetOrb1: "#ffb74d",
         planetOrb2: "#ba68c8",
-        warningArc: "rgba(239, 83, 80, 0.45)"
+        warningArc: "rgba(239, 83, 80, 0.45)",
+        sparkColor: "#ffca28",
+        jamRed: "rgba(239, 83, 80, 0.35)"
       };
 
       const STATES = {
@@ -157,8 +159,7 @@
         });
       }
 
-      // --- Rotating Planetary Arms & Retrograde Hazards ---
-      // Positioned between table and wall (center bridge area) and across the wall
+      // --- Rotating Planetary Arms & Mechanical Hazards ---
       const planetarySystem = {
         arms: [
           {
@@ -166,8 +167,8 @@
             radius: 95,
             gearRadius: 28,
             baseSpeed: 0.75,
-            retrogradeInterval: 9.0,  // Every 9 seconds enters retrograde
-            retrogradeDuration: 2.8,  // Lasts 2.8 seconds
+            retrogradeInterval: 9.0,
+            retrogradeDuration: 2.8,
             color: PALETTE.planetOrb1
           },
           {
@@ -180,21 +181,54 @@
             color: PALETTE.planetOrb2
           }
         ],
-        // Compute effective angle with retrograde phase reversal
         getArmAngle(arm, time) {
           const cycleTime = time % arm.retrogradeInterval;
           let speedMultiplier = 1.0;
-          
           if (cycleTime >= arm.retrogradeInterval - arm.retrogradeDuration) {
-            // In retrograde phase: smooth deceleration, brief reversal (-1.4x), and resumption
             const retroProgress = (cycleTime - (arm.retrogradeInterval - arm.retrogradeDuration)) / arm.retrogradeDuration;
-            // Sine wave dip from +1.0 down to -1.4 and back to +1.0
             speedMultiplier = 1.0 - 2.4 * Math.sin(retroProgress * Math.PI);
           }
-
           return time * arm.baseSpeed * speedMultiplier;
         }
       };
+
+      // --- Mechanical Jam & Collision State ---
+      const jamSystem = {
+        isJammed: false,
+        jamTimer: 0,
+        jamDuration: 1.5,     // 1.5 seconds stun cooldown
+        sparks: [],           // Active collision spark particles
+        screenShakeTimer: 0,
+        shakeMagnitude: 6,
+        warningProximity: false
+      };
+
+      function spawnSparks(x, y) {
+        for (let i = 0; i < 18; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 60 + Math.random() * 180;
+          jamSystem.sparks.push({
+            x, y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            life: 0.3 + Math.random() * 0.4,
+            maxLife: 0.7
+          });
+        }
+      }
+
+      function updateSparks(dt) {
+        for (let i = jamSystem.sparks.length - 1; i >= 0; i--) {
+          const s = jamSystem.sparks[i];
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.vy += 220 * dt; // gravity on sparks
+          s.life -= dt;
+          if (s.life <= 0) {
+            jamSystem.sparks.splice(i, 1);
+          }
+        }
+      }
 
       // --- Scoring & Target Path System ---
       const scoring = {
@@ -335,6 +369,9 @@
         scoring.precisionPercent = 100;
         tideSystem.timer = 0;
         game.elapsedTime = 0;
+        jamSystem.isJammed = false;
+        jamSystem.jamTimer = 0;
+        jamSystem.sparks = [];
         initTideParticles();
         clearWallInkLayer();
         buildTargetWaypoints();
@@ -364,7 +401,7 @@
 
         if (e.key === "Enter" && (game.state === STATES.MENU || game.state === STATES.LEVEL_COMPLETE || game.state === STATES.GAME_OVER)) {
           setState(STATES.PLAYING);
-        } else if (game.state === STATES.PLAYING) {
+        } else if (game.state === STATES.PLAYING && !jamSystem.isJammed) {
           if (e.code === "Space") {
             e.preventDefault();
             mechanism.penDown = !mechanism.penDown;
@@ -397,7 +434,7 @@
           if (isPointInRect(pos.x, pos.y, game.restartButton)) {
             setState(STATES.PLAYING);
           }
-        } else if (game.state === STATES.PLAYING) {
+        } else if (game.state === STATES.PLAYING && !jamSystem.isJammed) {
           const t = ZONES.table;
           if (pos.x >= t.x && pos.x <= t.x + t.w && pos.y >= t.y && pos.y <= t.y + t.h) {
             mechanism.isDragging = true;
@@ -419,7 +456,7 @@
         } else if (game.state === STATES.LEVEL_COMPLETE || game.state === STATES.GAME_OVER) {
           game.mouse.hoveredButton = isPointInRect(pos.x, pos.y, game.restartButton);
           canvas.style.cursor = game.mouse.hoveredButton ? "pointer" : "default";
-        } else if (game.state === STATES.PLAYING && mechanism.isDragging) {
+        } else if (game.state === STATES.PLAYING && mechanism.isDragging && !jamSystem.isJammed) {
           solveMouseSteering(pos.x, pos.y);
         }
       });
@@ -460,6 +497,76 @@
         updateForwardKinematics(true);
       }
 
+      // --- Collision Detection Helpers (Segment to Point/Circle) ---
+      function distPointToSegment(px, py, x1, y1, x2, y2) {
+        const l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
+        if (l2 === 0) return Math.hypot(px - x1, py - y1);
+        let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+        t = Math.max(0, Math.min(1, t));
+        const projX = x1 + t * (x2 - x1);
+        const projY = y1 + t * (y2 - y1);
+        return Math.hypot(px - projX, py - projY);
+      }
+
+      function checkCollisionsAndHazards() {
+        const j = mechanism.joints;
+        // Linkage rods to check: Stylus->ElbowA, ElbowA->Fulcrum, Stylus->ElbowB, ElbowB->Nib, Stylus->Fulcrum, Fulcrum->Nib
+        const segments = [
+          [j.stylus.x, j.stylus.y, j.pantographElbowA.x, j.pantographElbowA.y],
+          [j.pantographElbowA.x, j.pantographElbowA.y, mechanism.fulcrum.x, mechanism.fulcrum.y],
+          [j.stylus.x, j.stylus.y, j.pantographElbowB.x, j.pantographElbowB.y],
+          [j.pantographElbowB.x, j.pantographElbowB.y, j.nib.x, j.nib.y],
+          [j.stylus.x, j.stylus.y, mechanism.fulcrum.x, mechanism.fulcrum.y],
+          [mechanism.fulcrum.x, mechanism.fulcrum.y, j.nib.x, j.nib.y]
+        ];
+
+        let minProximity = 999;
+        let collisionDetected = false;
+        let impactX = 0;
+        let impactY = 0;
+
+        planetarySystem.arms.forEach(arm => {
+          const angle = planetarySystem.getArmAngle(arm, game.elapsedTime);
+          const orbX = arm.pivot.x + Math.cos(angle) * arm.radius;
+          const orbY = arm.pivot.y + Math.sin(angle) * arm.radius;
+
+          // Check distance from planetary orb to each linkage segment
+          segments.forEach(seg => {
+            const d = distPointToSegment(orbX, orbY, seg[0], seg[1], seg[2], seg[3]);
+            if (d < minProximity) {
+              minProximity = d;
+            }
+            // Collision threshold (orb radius ~14 + rod width ~10)
+            if (d < 24) {
+              collisionDetected = true;
+              impactX = orbX;
+              impactY = orbY;
+            }
+          });
+        });
+
+        // Set proximity warning flag
+        jamSystem.warningProximity = (minProximity < 55);
+
+        // Trigger Mechanical Jam if colliding while pen is down
+        if (collisionDetected && !jamSystem.isJammed) {
+          triggerMechanicalJam(impactX, impactY);
+        }
+      }
+
+      function triggerMechanicalJam(x, y) {
+        jamSystem.isJammed = true;
+        jamSystem.jamTimer = jamSystem.jamDuration;
+        mechanism.penDown = false;          // Forcibly lift nib
+        mechanism.isDragging = false;
+        mechanism.joints.prevNib = null;
+        jamSystem.screenShakeTimer = 0.45;  // Screen shake
+
+        // Precision penalty
+        scoring.precisionPercent = Math.max(0, scoring.precisionPercent - 15);
+        spawnSparks(x, y);
+      }
+
       // --- Forward Kinematics & Scoring Evaluation ---
       function updateForwardKinematics(allowInk = true) {
         const { hub, primaryRadius, epicycleRadius, primaryAngle, epicycleAngle, fulcrum, scaleRatio, joints } = mechanism;
@@ -496,7 +603,7 @@
             mechanism.stylusTrail.shift();
           }
 
-          if (mechanism.penDown) {
+          if (mechanism.penDown && !jamSystem.isJammed) {
             if (joints.prevNib) {
               stampChalkStrokeOnWall(joints.prevNib.x, joints.prevNib.y, joints.nib.x, joints.nib.y);
             }
@@ -538,8 +645,25 @@
       function update(dt) {
         game.elapsedTime += dt;
 
+        // Update Screen Shake & Spark Particles
+        if (jamSystem.screenShakeTimer > 0) {
+          jamSystem.screenShakeTimer -= dt;
+        }
+        updateSparks(dt);
+
         if (game.state === STATES.PLAYING) {
           updateTideSystem(dt);
+
+          // Handle Jam Stun Cooldown Timer
+          if (jamSystem.isJammed) {
+            jamSystem.jamTimer -= dt;
+            if (jamSystem.jamTimer <= 0) {
+              jamSystem.isJammed = false;
+            }
+          }
+
+          // Check Collisions with Planetary Arms
+          checkCollisionsAndHazards();
 
           const manualSpeed = 2.2;
           let moved = false;
@@ -568,29 +692,32 @@
             moved = true;
           }
 
-          if (game.keys["KeyA"] || game.keys["ArrowLeft"]) {
-            mechanism.primaryAngle -= manualSpeed * dt;
-            moved = true;
-          }
-          if (game.keys["KeyD"] || game.keys["ArrowRight"]) {
-            mechanism.primaryAngle += manualSpeed * dt;
-            moved = true;
-          }
-          if (game.keys["KeyW"] || game.keys["ArrowUp"]) {
-            mechanism.epicycleAngle += manualSpeed * 1.4 * dt;
-            moved = true;
-          }
-          if (game.keys["KeyS"] || game.keys["ArrowDown"]) {
-            mechanism.epicycleAngle -= manualSpeed * 1.4 * dt;
-            moved = true;
+          // Allow movement only if not actively locked in a mechanical jam stun
+          if (!jamSystem.isJammed) {
+            if (game.keys["KeyA"] || game.keys["ArrowLeft"]) {
+              mechanism.primaryAngle -= manualSpeed * dt;
+              moved = true;
+            }
+            if (game.keys["KeyD"] || game.keys["ArrowRight"]) {
+              mechanism.primaryAngle += manualSpeed * dt;
+              moved = true;
+            }
+            if (game.keys["KeyW"] || game.keys["ArrowUp"]) {
+              mechanism.epicycleAngle += manualSpeed * 1.4 * dt;
+              moved = true;
+            }
+            if (game.keys["KeyS"] || game.keys["ArrowDown"]) {
+              mechanism.epicycleAngle -= manualSpeed * 1.4 * dt;
+              moved = true;
+            }
+
+            if (mechanism.isDragging) {
+              solveMouseSteering(game.mouse.x, game.mouse.y);
+              moved = false;
+            }
           }
 
-          if (mechanism.isDragging) {
-            solveMouseSteering(game.mouse.x, game.mouse.y);
-            moved = false;
-          }
-
-          if (moved) {
+          if (moved || jamSystem.isJammed) {
             updateForwardKinematics(true);
           }
         }
@@ -687,8 +814,8 @@
           }
         }
 
-        ctx.strokeStyle = PALETTE.brassDark;
-        ctx.lineWidth = 6;
+        ctx.strokeStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.brassDark;
+        ctx.lineWidth = jamSystem.isJammed ? 8 : 6;
         ctx.strokeRect(w.x + 3, w.y + 3, w.w - 6, w.h - 6);
         ctx.strokeStyle = PALETTE.brassLight;
         ctx.lineWidth = 1.5;
@@ -697,37 +824,34 @@
         // Score & Status Plaque
         ctx.fillStyle = "rgba(11, 16, 27, 0.88)";
         ctx.fillRect(w.x + 24, w.y + 18, 415, 26);
-        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.strokeStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.brassDark;
         ctx.lineWidth = 1;
         ctx.strokeRect(w.x + 24, w.y + 18, 415, 26);
 
-        ctx.fillStyle = PALETTE.brassLight;
+        ctx.fillStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.brassLight;
         ctx.font = "bold 13px Georgia, serif";
-        ctx.fillText(
-          `WALL (3x)  •  COMPLETION: ${scoring.completionPercent}%  •  PRECISION: ${scoring.precisionPercent}%`,
-          w.x + 34,
-          w.y + 35
-        );
+        const statusText = jamSystem.isJammed ? "⚠️ MECHANICAL JAM! STUNNED" : `COMPLETION: ${scoring.completionPercent}%  •  PRECISION: ${scoring.precisionPercent}%`;
+        ctx.fillText(statusText, w.x + 34, w.y + 35);
         ctx.restore();
       }
 
       function drawPlanetaryArms() {
-        planetarySystem.arms.forEach((arm, idx) => {
+        planetarySystem.arms.forEach((arm) => {
           const angle = planetarySystem.getArmAngle(arm, game.elapsedTime);
           const orbX = arm.pivot.x + Math.cos(angle) * arm.radius;
           const orbY = arm.pivot.y + Math.sin(angle) * arm.radius;
 
           ctx.save();
-          // 1. Warning Sweep Arc showing upcoming sweep path
+          // Warning Sweep Arc
           ctx.beginPath();
           ctx.arc(arm.pivot.x, arm.pivot.y, arm.radius, angle, angle + Math.PI * 0.75);
-          ctx.strokeStyle = PALETTE.warningArc;
-          ctx.lineWidth = 3;
+          ctx.strokeStyle = jamSystem.warningProximity ? "rgba(239, 83, 80, 0.85)" : PALETTE.warningArc;
+          ctx.lineWidth = jamSystem.warningProximity ? 4 : 3;
           ctx.setLineDash([6, 6]);
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // 2. Brass Arm Rod
+          // Brass Arm Rod
           ctx.strokeStyle = PALETTE.brassDark;
           ctx.lineWidth = 6;
           ctx.beginPath();
@@ -742,7 +866,7 @@
           ctx.lineTo(orbX, orbY);
           ctx.stroke();
 
-          // 3. Central Pivot Gear
+          // Pivot Gear
           ctx.beginPath();
           ctx.arc(arm.pivot.x, arm.pivot.y, arm.gearRadius, 0, Math.PI * 2);
           ctx.fillStyle = PALETTE.stoneBase;
@@ -751,18 +875,7 @@
           ctx.strokeStyle = PALETTE.brassLight;
           ctx.stroke();
 
-          // Gear teeth hints
-          for (let t = 0; t < 8; t++) {
-            const ta = (t / 8) * Math.PI * 2 + game.elapsedTime * 0.4;
-            const tx = arm.pivot.x + Math.cos(ta) * (arm.gearRadius + 4);
-            const ty = arm.pivot.y + Math.sin(ta) * (arm.gearRadius + 4);
-            ctx.beginPath();
-            ctx.arc(tx, ty, 3, 0, Math.PI * 2);
-            ctx.fillStyle = PALETTE.brassDark;
-            ctx.fill();
-          }
-
-          // 4. Glowing Celestial Orb at Tip
+          // Glowing Celestial Orb
           ctx.beginPath();
           ctx.arc(orbX, orbY, 12, 0, Math.PI * 2);
           ctx.fillStyle = arm.color;
@@ -771,7 +884,6 @@
           ctx.strokeStyle = PALETTE.parchment;
           ctx.stroke();
 
-          // Orb Glow
           ctx.beginPath();
           ctx.arc(orbX, orbY, 20, 0, Math.PI * 2);
           ctx.strokeStyle = arm.color;
@@ -781,6 +893,27 @@
 
           ctx.restore();
         });
+      }
+
+      function drawSparksAndJamFX() {
+        if (jamSystem.isJammed) {
+          ctx.save();
+          ctx.fillStyle = PALETTE.jamRed;
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+          ctx.restore();
+        }
+
+        if (jamSystem.sparks.length > 0) {
+          ctx.save();
+          jamSystem.sparks.forEach(s => {
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, 2.5, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.sparkColor;
+            ctx.globalAlpha = Math.max(0, s.life / s.maxLife);
+            ctx.fill();
+          });
+          ctx.restore();
+        }
       }
 
       function drawTidalCurrentOverlayAndGauge() {
@@ -1011,21 +1144,26 @@
 
       // --- Render Playing State ---
       function drawPlaying() {
+        ctx.save();
+        // Apply Screen Shake Offset if active
+        if (jamSystem.screenShakeTimer > 0) {
+          const sx = (Math.random() - 0.5) * jamSystem.shakeMagnitude;
+          const sy = (Math.random() - 0.5) * jamSystem.shakeMagnitude;
+          ctx.translate(sx, sy);
+        }
+
         const { hub, fulcrum, joints, primaryRadius } = mechanism;
 
         drawDraftingTableZone();
         drawStoneBrassWallZone();
         drawTargetWaypointsOnWall();
 
-        // Render Rotating Planetary Arms & Retrograde Hazards between zones / on wall
         drawPlanetaryArms();
 
         // Blit Wall Chalk Layer
         ctx.drawImage(wallInkCanvas, ZONES.wall.x, ZONES.wall.y);
 
-        // Ambient Current Streamlines & Tidal Gauge
         drawTidalCurrentOverlayAndGauge();
-
         drawStylusTrail();
 
         // Gears & Linkages
@@ -1108,22 +1246,22 @@
         }
         ctx.restore();
 
+        // Draw collision sparks & flash overlay
+        drawSparksAndJamFX();
+
         // Footer Telemetry HUD
         ctx.save();
         ctx.fillStyle = "rgba(11, 16, 27, 0.9)";
         ctx.fillRect(36, HEIGHT - 62, WIDTH - 72, 28);
-        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.strokeStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.brassDark;
         ctx.lineWidth = 1;
         ctx.strokeRect(36, HEIGHT - 62, WIDTH - 72, 28);
 
-        ctx.fillStyle = PALETTE.parchment;
+        ctx.fillStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.parchment;
         ctx.font = "13px Georgia, serif";
         ctx.textAlign = "left";
-        ctx.fillText(
-          `COMPLETION: ${scoring.completionPercent}%   |   PRECISION: ${scoring.precisionPercent}%   |   TIDE: ${tideSystem.phase}`,
-          50,
-          HEIGHT - 44
-        );
+        const statusDisplay = jamSystem.isJammed ? `MECHANISM JAMMED! STUNNED (${Math.ceil(jamSystem.jamTimer)}s)` : `TIDE: ${tideSystem.phase}   |   COMPLETION: ${scoring.completionPercent}%   |   PRECISION: ${scoring.precisionPercent}%`;
+        ctx.fillText(statusDisplay, 50, HEIGHT - 44);
 
         ctx.textAlign = "right";
         ctx.fillStyle = PALETTE.brassLight;
@@ -1133,6 +1271,8 @@
           HEIGHT - 44
         );
         ctx.restore();
+
+        ctx.restore(); // restore from screen shake translate
       }
 
       // --- Title & Completion Overlays ---
