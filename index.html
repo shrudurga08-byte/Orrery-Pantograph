@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orrery Pantograph — Planetary Collision & Mechanical Jam System</title>
+  <title>Orrery Pantograph — Ornate Brass Instrument HUD</title>
   <style>
     * {
       box-sizing: border-box;
@@ -58,10 +58,11 @@
       const WIDTH = 1280;
       const HEIGHT = 720;
 
-      // Zone Layout Definitions
+      // Zone Layout Definitions (Left Drafting Table & Right Stone/Brass Wall)
+      // Top & Bottom margins cleared cleanly for the ornate brass HUD instruments
       const ZONES = {
-        table: { x: 24, y: 24, w: 456, h: HEIGHT - 48 },     // Left Drafting Table
-        wall: { x: 504, y: 24, w: WIDTH - 528, h: HEIGHT - 48 } // Right Stone/Brass Wall
+        table: { x: 24, y: 66, w: 456, h: HEIGHT - 122 },
+        wall: { x: 504, y: 66, w: WIDTH - 528, h: HEIGHT - 122 }
       };
 
       // Off-screen Canvas for Persistent Wall Ink/Chalk Layer
@@ -74,6 +75,7 @@
       const PALETTE = {
         bgDark: "#0b101b",
         canvasBg: "#0f1626",
+        hudBg: "rgba(11, 16, 27, 0.94)",
         woodFrame: "#2b1d12",
         woodTrim: "#4a321f",
         blueprintPaper: "#132238",
@@ -82,6 +84,7 @@
         stoneBlockAlt: "#1c222d",
         stoneMortar: "rgba(10, 14, 20, 0.75)",
         brassLight: "#d4af37",
+        brassMid: "#b59029",
         brassDark: "#8c6d1f",
         brassDeep: "#4d3b10",
         parchment: "#f4e8c1",
@@ -99,7 +102,8 @@
         planetOrb2: "#ba68c8",
         warningArc: "rgba(239, 83, 80, 0.45)",
         sparkColor: "#ffca28",
-        jamRed: "rgba(239, 83, 80, 0.35)"
+        jamRed: "rgba(239, 83, 80, 0.35)",
+        dangerRed: "#ef5350"
       };
 
       const STATES = {
@@ -118,6 +122,7 @@
         slackThreshold: 0.22,
         maxPrimaryDrift: 0.32,
         maxEpicycleDrift: 0.55,
+        timeToNextReversal: 8.0,
         particles: []
       };
 
@@ -135,9 +140,17 @@
 
       function updateTideSystem(dt) {
         tideSystem.timer = (tideSystem.timer + dt) % tideSystem.cycleDuration;
+        const halfCycle = tideSystem.cycleDuration * 0.5;
         const progress = (tideSystem.timer / tideSystem.cycleDuration) * Math.PI * 2;
         const rawSin = Math.sin(progress);
         tideSystem.force = Math.sign(rawSin) * Math.pow(Math.abs(rawSin), 1.45);
+
+        // Countdown to next half-cycle zero crossing (reversal)
+        if (tideSystem.timer < halfCycle) {
+          tideSystem.timeToNextReversal = Math.max(0, halfCycle - tideSystem.timer);
+        } else {
+          tideSystem.timeToNextReversal = Math.max(0, tideSystem.cycleDuration - tideSystem.timer);
+        }
 
         if (tideSystem.force > tideSystem.slackThreshold) {
           tideSystem.phase = "FLOOD";
@@ -163,24 +176,46 @@
       const planetarySystem = {
         arms: [
           {
-            pivot: { x: 488, y: 220 },
-            radius: 95,
-            gearRadius: 28,
+            pivot: { x: 488, y: 235 },
+            radius: 92,
+            gearRadius: 26,
             baseSpeed: 0.75,
             retrogradeInterval: 9.0,
             retrogradeDuration: 2.8,
             color: PALETTE.planetOrb1
           },
           {
-            pivot: { x: 488, y: 530 },
-            radius: 110,
-            gearRadius: 32,
+            pivot: { x: 488, y: 505 },
+            radius: 104,
+            gearRadius: 30,
             baseSpeed: -0.60,
             retrogradeInterval: 11.0,
             retrogradeDuration: 3.2,
             color: PALETTE.planetOrb2
           }
         ],
+        getRetrogradeStatus(time) {
+          let isRetrograde = false;
+          let isWarning = false;
+          let minCountdown = 99;
+
+          this.arms.forEach(arm => {
+            const cycleTime = time % arm.retrogradeInterval;
+            const retroStart = arm.retrogradeInterval - arm.retrogradeDuration;
+            if (cycleTime >= retroStart) {
+              isRetrograde = true;
+              minCountdown = 0;
+            } else {
+              const timeUntil = retroStart - cycleTime;
+              if (timeUntil < minCountdown) minCountdown = timeUntil;
+              if (timeUntil <= 2.2) {
+                isWarning = true;
+              }
+            }
+          });
+
+          return { isRetrograde, isWarning, minCountdown };
+        },
         getArmAngle(arm, time) {
           const cycleTime = time % arm.retrogradeInterval;
           let speedMultiplier = 1.0;
@@ -196,8 +231,8 @@
       const jamSystem = {
         isJammed: false,
         jamTimer: 0,
-        jamDuration: 1.5,     // 1.5 seconds stun cooldown
-        sparks: [],           // Active collision spark particles
+        jamDuration: 1.5,
+        sparks: [],
         screenShakeTimer: 0,
         shakeMagnitude: 6,
         warningProximity: false
@@ -222,7 +257,7 @@
           const s = jamSystem.sparks[i];
           s.x += s.vx * dt;
           s.y += s.vy * dt;
-          s.vy += 220 * dt; // gravity on sparks
+          s.vy += 220 * dt;
           s.life -= dt;
           if (s.life <= 0) {
             jamSystem.sparks.splice(i, 1);
@@ -230,10 +265,11 @@
         }
       }
 
-      // --- Scoring & Target Path System ---
+      // --- Scoring & Structural Integrity / Precision ---
       const scoring = {
         completionPercent: 0,
-        precisionPercent: 100,
+        targetCompletion: 90,   // Target 90% to win
+        precisionPercent: 100,  // Structural Integrity / Precision (Game Over if 0%)
         totalInkSamples: 0,
         accurateInkSamples: 0,
         toleranceRadius: 22
@@ -249,8 +285,8 @@
         targetPattern.waypointsWall = [];
 
         const steps = 120;
-        const baseR = 52;
-        const lobeAmp = 26;
+        const baseR = 50;
+        const lobeAmp = 24;
         const lobes = 5;
 
         for (let i = 0; i < steps; i++) {
@@ -270,8 +306,8 @@
       // --- Mechanical Linkage & Controls ---
       const mechanism = {
         hub: { x: 245, y: 375 },
-        primaryRadius: 72,
-        epicycleRadius: 42,
+        primaryRadius: 70,
+        epicycleRadius: 40,
         primaryAngle: -Math.PI / 4,
         epicycleAngle: Math.PI / 3,
         primarySpeed: 0.85,
@@ -311,7 +347,7 @@
         },
         restartButton: {
           x: WIDTH / 2 - 130,
-          y: 450,
+          y: 455,
           width: 260,
           height: 58,
           label: "RECALIBRATE"
@@ -497,7 +533,7 @@
         updateForwardKinematics(true);
       }
 
-      // --- Collision Detection Helpers (Segment to Point/Circle) ---
+      // --- Collision Detection & Mechanical Jam ---
       function distPointToSegment(px, py, x1, y1, x2, y2) {
         const l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
         if (l2 === 0) return Math.hypot(px - x1, py - y1);
@@ -510,7 +546,6 @@
 
       function checkCollisionsAndHazards() {
         const j = mechanism.joints;
-        // Linkage rods to check: Stylus->ElbowA, ElbowA->Fulcrum, Stylus->ElbowB, ElbowB->Nib, Stylus->Fulcrum, Fulcrum->Nib
         const segments = [
           [j.stylus.x, j.stylus.y, j.pantographElbowA.x, j.pantographElbowA.y],
           [j.pantographElbowA.x, j.pantographElbowA.y, mechanism.fulcrum.x, mechanism.fulcrum.y],
@@ -530,13 +565,11 @@
           const orbX = arm.pivot.x + Math.cos(angle) * arm.radius;
           const orbY = arm.pivot.y + Math.sin(angle) * arm.radius;
 
-          // Check distance from planetary orb to each linkage segment
           segments.forEach(seg => {
             const d = distPointToSegment(orbX, orbY, seg[0], seg[1], seg[2], seg[3]);
             if (d < minProximity) {
               minProximity = d;
             }
-            // Collision threshold (orb radius ~14 + rod width ~10)
             if (d < 24) {
               collisionDetected = true;
               impactX = orbX;
@@ -545,10 +578,8 @@
           });
         });
 
-        // Set proximity warning flag
         jamSystem.warningProximity = (minProximity < 55);
 
-        // Trigger Mechanical Jam if colliding while pen is down
         if (collisionDetected && !jamSystem.isJammed) {
           triggerMechanicalJam(impactX, impactY);
         }
@@ -557,14 +588,18 @@
       function triggerMechanicalJam(x, y) {
         jamSystem.isJammed = true;
         jamSystem.jamTimer = jamSystem.jamDuration;
-        mechanism.penDown = false;          // Forcibly lift nib
+        mechanism.penDown = false;
         mechanism.isDragging = false;
         mechanism.joints.prevNib = null;
-        jamSystem.screenShakeTimer = 0.45;  // Screen shake
+        jamSystem.screenShakeTimer = 0.45;
 
-        // Precision penalty
-        scoring.precisionPercent = Math.max(0, scoring.precisionPercent - 15);
+        // Structural Integrity / Precision drop
+        scoring.precisionPercent = Math.max(0, scoring.precisionPercent - 18);
         spawnSparks(x, y);
+
+        if (scoring.precisionPercent <= 0 && game.state === STATES.PLAYING) {
+          game.state = STATES.GAME_OVER;
+        }
       }
 
       // --- Forward Kinematics & Scoring Evaluation ---
@@ -623,16 +658,20 @@
 
             if (nearWaypoint) {
               scoring.accurateInkSamples++;
+            } else {
+              // Gradual integrity/precision erosion for stray ink outside target tolerance
+              if (scoring.totalInkSamples % 4 === 0) {
+                scoring.precisionPercent = Math.max(0, scoring.precisionPercent - 1);
+              }
             }
 
             const tracedCount = targetPattern.waypointsWall.filter(wp => wp.traced).length;
             scoring.completionPercent = Math.round((tracedCount / targetPattern.waypointsWall.length) * 100);
 
-            if (scoring.totalInkSamples > 0) {
-              scoring.precisionPercent = Math.round((scoring.accurateInkSamples / scoring.totalInkSamples) * 100);
-            }
-
-            if (scoring.completionPercent >= 92 && game.state === STATES.PLAYING) {
+            // Check Win (90% Completion) or Game Over (0% Structural Integrity / Precision)
+            if (scoring.precisionPercent <= 0 && game.state === STATES.PLAYING) {
+              game.state = STATES.GAME_OVER;
+            } else if (scoring.completionPercent >= scoring.targetCompletion && game.state === STATES.PLAYING) {
               game.state = STATES.LEVEL_COMPLETE;
             }
           } else {
@@ -645,7 +684,6 @@
       function update(dt) {
         game.elapsedTime += dt;
 
-        // Update Screen Shake & Spark Particles
         if (jamSystem.screenShakeTimer > 0) {
           jamSystem.screenShakeTimer -= dt;
         }
@@ -654,7 +692,6 @@
         if (game.state === STATES.PLAYING) {
           updateTideSystem(dt);
 
-          // Handle Jam Stun Cooldown Timer
           if (jamSystem.isJammed) {
             jamSystem.jamTimer -= dt;
             if (jamSystem.jamTimer <= 0) {
@@ -662,7 +699,6 @@
             }
           }
 
-          // Check Collisions with Planetary Arms
           checkCollisionsAndHazards();
 
           const manualSpeed = 2.2;
@@ -692,7 +728,6 @@
             moved = true;
           }
 
-          // Allow movement only if not actively locked in a mechanical jam stun
           if (!jamSystem.isJammed) {
             if (game.keys["KeyA"] || game.keys["ArrowLeft"]) {
               mechanism.primaryAngle -= manualSpeed * dt;
@@ -723,6 +758,405 @@
         }
       }
 
+      // --- Ornate Brass Instrument HUD Renderers ---
+      function drawBrassCornerBezel(x, y, w, h) {
+        ctx.save();
+        ctx.fillStyle = PALETTE.hudBg;
+        ctx.fillRect(x, y, w, h);
+
+        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, w, h);
+
+        ctx.strokeStyle = PALETTE.brassLight;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
+
+        // Corner Brass Rivets
+        const rOffsets = [
+          [x + 6, y + 6],
+          [x + w - 6, y + 6],
+          [x + 6, y + h - 6],
+          [x + w - 6, y + h - 6]
+        ];
+        rOffsets.forEach(([rx, ry]) => {
+          ctx.beginPath();
+          ctx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.brassLight;
+          ctx.fill();
+        });
+        ctx.restore();
+      }
+
+      // 1. Sweeping Semicircular Tide Gauge (Top Center)
+      function drawSemicircularTideGauge(cx, topY) {
+        const panelW = 350;
+        const panelH = 88;
+        const px = cx - panelW / 2;
+
+        drawBrassCornerBezel(px, topY, panelW, panelH);
+
+        ctx.save();
+        const dialCx = cx;
+        const dialCy = topY + 62;
+        const radius = 44;
+
+        // Outer Brass Semicircle Arch
+        ctx.beginPath();
+        ctx.arc(dialCx, dialCy, radius, Math.PI, 0, false);
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = "#080c14";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(dialCx, dialCy, radius + 4, Math.PI, 0, false);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = PALETTE.brassLight;
+        ctx.stroke();
+
+        // EBB Zone Arc (Left Quadrant: PI to 1.43*PI)
+        ctx.beginPath();
+        ctx.arc(dialCx, dialCy, radius, Math.PI, Math.PI * 1.43, false);
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "rgba(229, 115, 115, 0.45)";
+        ctx.stroke();
+
+        // SLACK WATER Zone Arc (Top Crown: 1.43*PI to 1.57*PI)
+        ctx.beginPath();
+        ctx.arc(dialCx, dialCy, radius, Math.PI * 1.43, Math.PI * 1.57, false);
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "rgba(244, 232, 193, 0.7)";
+        ctx.stroke();
+
+        // FLOOD Zone Arc (Right Quadrant: 1.57*PI to 2*PI)
+        ctx.beginPath();
+        ctx.arc(dialCx, dialCy, radius, Math.PI * 1.57, Math.PI * 2, false);
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "rgba(77, 182, 172, 0.45)";
+        ctx.stroke();
+
+        // Graduation Tick Marks
+        for (let i = 0; i <= 10; i++) {
+          const tickAngle = Math.PI + (i / 10) * Math.PI;
+          const innerR = i % 5 === 0 ? radius - 9 : radius - 5;
+          ctx.beginPath();
+          ctx.moveTo(dialCx + Math.cos(tickAngle) * innerR, dialCy + Math.sin(tickAngle) * innerR);
+          ctx.lineTo(dialCx + Math.cos(tickAngle) * (radius + 2), dialCy + Math.sin(tickAngle) * (radius + 2));
+          ctx.strokeStyle = PALETTE.parchmentMuted;
+          ctx.lineWidth = i % 5 === 0 ? 1.5 : 1;
+          ctx.stroke();
+        }
+
+        // Sweeping Brass Needle (force -1 -> PI, 0 -> 1.5*PI, +1 -> 2*PI)
+        const needleAngle = Math.PI * 1.5 + tideSystem.force * (Math.PI * 0.48);
+        const nx = dialCx + Math.cos(needleAngle) * (radius - 2);
+        const ny = dialCy + Math.sin(needleAngle) * (radius - 2);
+
+        ctx.beginPath();
+        ctx.moveTo(dialCx, dialCy);
+        ctx.lineTo(nx, ny);
+        ctx.strokeStyle = PALETTE.parchment;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Needle Pivot Cap
+        ctx.beginPath();
+        ctx.arc(dialCx, dialCy, 6, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.bgDark;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Labels on Left & Right Wings of Tide Gauge
+        ctx.font = "bold 11px Georgia, serif";
+        ctx.textAlign = "left";
+        ctx.fillStyle = PALETTE.tideEbb;
+        ctx.fillText("◀ EBB", px + 14, topY + 24);
+
+        ctx.fillStyle = PALETTE.parchmentMuted;
+        ctx.font = "11px Georgia, serif";
+        ctx.fillText(`DRIFT: ${Math.round(Math.abs(tideSystem.force) * 100)}%`, px + 14, topY + 42);
+
+        ctx.textAlign = "right";
+        ctx.font = "bold 11px Georgia, serif";
+        ctx.fillStyle = PALETTE.tideFlood;
+        ctx.fillText("FLOOD ▶", px + panelW - 14, topY + 24);
+
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.font = "11px Georgia, serif";
+        ctx.fillText(`REV: ${tideSystem.timeToNextReversal.toFixed(1)}s`, px + panelW - 14, topY + 42);
+
+        // Phase Readout Plaque below pivot
+        ctx.textAlign = "center";
+        ctx.font = "bold 11px Georgia, serif";
+        ctx.fillStyle = tideSystem.phase === "SLACK WATER"
+          ? PALETTE.tideSlack
+          : (tideSystem.phase === "FLOOD" ? PALETTE.tideFlood : PALETTE.tideEbb);
+        ctx.fillText(tideSystem.phase, dialCx, topY + 80);
+
+        ctx.restore();
+      }
+
+      // 2. Ornate Brass Pressure Dial (for Completion % and Structural Integrity / Precision %)
+      function drawBrassPressureDial(cx, cy, radius, value, maxVal, label, subLabel, accentColor, targetMark = null) {
+        ctx.save();
+
+        // Outer Brass Casing
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fillStyle = "#0a0f1a";
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius - 3, 0, Math.PI * 2);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = PALETTE.brassLight;
+        ctx.stroke();
+
+        // Sweep Arc (from 135 deg to 405 deg -> 270 deg span)
+        const startA = Math.PI * 0.75;
+        const spanA = Math.PI * 1.5;
+        const endA = startA + spanA;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius - 8, startA, endA);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "rgba(244, 232, 193, 0.14)";
+        ctx.stroke();
+
+        // Active Value Arc
+        const clampedRatio = Math.max(0, Math.min(1, value / maxVal));
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius - 8, startA, startA + spanA * clampedRatio);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = accentColor;
+        ctx.stroke();
+
+        // Optional Target Threshold Tick (e.g., 90% Target)
+        if (targetMark !== null) {
+          const targetA = startA + spanA * (targetMark / maxVal);
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(targetA) * (radius - 13), cy + Math.sin(targetA) * (radius - 13));
+          ctx.lineTo(cx + Math.cos(targetA) * (radius - 4), cy + Math.sin(targetA) * (radius - 4));
+          ctx.strokeStyle = PALETTE.goldTraced;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        // Dial Needle
+        const needleA = startA + spanA * clampedRatio;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(needleA) * (radius - 10), cy + Math.sin(needleA) * (radius - 10));
+        ctx.strokeStyle = PALETTE.parchment;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Center Brass Pin
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.fill();
+
+        // Digital / Engraved Numeric Readout at Bottom of Dial
+        ctx.textAlign = "center";
+        ctx.font = "bold 12px Georgia, serif";
+        ctx.fillStyle = accentColor;
+        ctx.fillText(`${Math.round(value)}%`, cx, cy + radius - 7);
+
+        ctx.restore();
+
+        // Side Label Text
+        return { label, subLabel };
+      }
+
+      // 3. Pulsing Retrograde Indicator Icon (Top-Right Wing)
+      function drawRetrogradeIndicator(x, y, w, h) {
+        drawBrassCornerBezel(x, y, w, h);
+
+        const status = planetarySystem.getRetrogradeStatus(game.elapsedTime);
+        const pulse = 0.5 + 0.5 * Math.sin(game.elapsedTime * 8);
+
+        ctx.save();
+        const iconCx = x + 32;
+        const iconCy = y + h / 2;
+
+        // Rotating / Reversing Orbital Ring Icon
+        ctx.beginPath();
+        ctx.arc(iconCx, iconCy, 14, 0, Math.PI * 2);
+        if (status.isRetrograde) {
+          ctx.strokeStyle = PALETTE.dangerRed;
+          ctx.lineWidth = 2.5;
+        } else if (status.isWarning) {
+          ctx.strokeStyle = `rgba(255, 183, 77, ${0.4 + 0.6 * pulse})`;
+          ctx.lineWidth = 2.5;
+        } else {
+          ctx.strokeStyle = PALETTE.brassDark;
+          ctx.lineWidth = 1.5;
+        }
+        ctx.stroke();
+
+        // Retrograde Glyph (℞)
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "bold 16px Georgia, serif";
+        ctx.fillStyle = status.isRetrograde
+          ? PALETTE.dangerRed
+          : (status.isWarning ? `rgba(255, 202, 40, ${0.5 + 0.5 * pulse})` : PALETTE.parchmentMuted);
+        ctx.fillText("℞", iconCx, iconCy + 1);
+
+        // Text Readout
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.font = "bold 11px Georgia, serif";
+        if (status.isRetrograde) {
+          ctx.fillStyle = PALETTE.dangerRed;
+          ctx.fillText("RETROGRADE ACTIVE", x + 56, y + 23);
+          ctx.font = "11px Georgia, serif";
+          ctx.fillStyle = PALETTE.parchment;
+          ctx.fillText("ORBIT REVERSED!", x + 56, y + 40);
+        } else if (status.isWarning) {
+          ctx.fillStyle = PALETTE.sparkColor;
+          ctx.fillText("RETROGRADE IMMINENT", x + 56, y + 23);
+          ctx.font = "11px Georgia, serif";
+          ctx.fillStyle = PALETTE.parchment;
+          ctx.fillText(`REVERSAL IN ${status.minCountdown.toFixed(1)}s`, x + 56, y + 40);
+        } else {
+          ctx.fillStyle = PALETTE.brassLight;
+          ctx.fillText("ORRERY ORBIT: PROGRADE", x + 56, y + 23);
+          ctx.font = "11px Georgia, serif";
+          ctx.fillStyle = PALETTE.parchmentMuted;
+          ctx.fillText(`NEXT ℞ IN ${status.minCountdown.toFixed(1)}s`, x + 56, y + 40);
+        }
+
+        ctx.restore();
+      }
+
+      function drawTopAndBottomHUD() {
+        // --- TOP HUD BAR ---
+        // Left Wing: Brass Pressure Dials for Completion % (Target 90%) & Structural Integrity / Precision %
+        const leftPanelX = 24;
+        const topY = 8;
+        const leftPanelW = 420;
+        const panelH = 54;
+
+        drawBrassCornerBezel(leftPanelX, topY, leftPanelW, panelH);
+
+        // Dial 1: Completion %
+        const compColor = scoring.completionPercent >= scoring.targetCompletion
+          ? PALETTE.goldTraced
+          : PALETTE.cyanTrace;
+        drawBrassPressureDial(
+          leftPanelX + 34,
+          topY + 27,
+          23,
+          scoring.completionPercent,
+          100,
+          "COMPLETION",
+          "TARGET 90%",
+          compColor,
+          scoring.targetCompletion
+        );
+
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.font = "bold 11px Georgia, serif";
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.fillText("COMPLETION", leftPanelX + 64, topY + 23);
+        ctx.font = "11px Georgia, serif";
+        ctx.fillStyle = PALETTE.parchmentMuted;
+        ctx.fillText(`GOAL: ${scoring.targetCompletion}%`, leftPanelX + 64, topY + 39);
+        ctx.restore();
+
+        // Dial 2: Structural Integrity / Precision %
+        const integColor = scoring.precisionPercent > 40
+          ? PALETTE.brassLight
+          : (scoring.precisionPercent > 20 ? PALETTE.sparkColor : PALETTE.dangerRed);
+        drawBrassPressureDial(
+          leftPanelX + 225,
+          topY + 27,
+          23,
+          scoring.precisionPercent,
+          100,
+          "INTEGRITY",
+          "PRECISION",
+          integColor,
+          null
+        );
+
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.font = "bold 11px Georgia, serif";
+        ctx.fillStyle = integColor;
+        ctx.fillText("INTEGRITY", leftPanelX + 255, topY + 23);
+        ctx.font = "11px Georgia, serif";
+        ctx.fillStyle = PALETTE.parchmentMuted;
+        ctx.fillText("PRECISION", leftPanelX + 255, topY + 39);
+        ctx.restore();
+
+        // Center Crown: Sweeping Semicircular Tide Gauge
+        drawSemicircularTideGauge(WIDTH / 2, topY);
+
+        // Right Wing: Pulsing Retrograde Indicator & Nib Status Plaque
+        const rightPanelW = 420;
+        const rightPanelX = WIDTH - 24 - rightPanelW;
+        drawRetrogradeIndicator(rightPanelX, topY, 248, panelH);
+
+        // Nib / Jam Status Mini-Bezel on far top right
+        const nibBoxX = rightPanelX + 254;
+        const nibBoxW = rightPanelW - 254;
+        drawBrassCornerBezel(nibBoxX, topY, nibBoxW, panelH);
+
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.font = "bold 11px Georgia, serif";
+        if (jamSystem.isJammed) {
+          ctx.fillStyle = PALETTE.dangerRed;
+          ctx.fillText("⚠️ JAMMED", nibBoxX + nibBoxW / 2, topY + 23);
+          ctx.font = "11px Georgia, serif";
+          ctx.fillStyle = PALETTE.parchment;
+          ctx.fillText(`STUN: ${jamSystem.jamTimer.toFixed(1)}s`, nibBoxX + nibBoxW / 2, topY + 40);
+        } else {
+          ctx.fillStyle = mechanism.penDown ? PALETTE.goldTraced : PALETTE.parchmentMuted;
+          ctx.fillText(mechanism.penDown ? "NIB: ENGAGED" : "NIB: LIFTED", nibBoxX + nibBoxW / 2, topY + 23);
+          ctx.font = "11px Georgia, serif";
+          ctx.fillStyle = PALETTE.brassLight;
+          ctx.fillText(mechanism.autoDrive ? "DRIVE: MOTOR" : "DRIVE: MANUAL", nibBoxX + nibBoxW / 2, topY + 40);
+        }
+        ctx.restore();
+
+        // --- BOTTOM HUD BAR ---
+        const botY = HEIGHT - 46;
+        const botH = 36;
+        drawBrassCornerBezel(24, botY, WIDTH - 48, botH);
+
+        ctx.save();
+        ctx.font = "12px Georgia, serif";
+        ctx.textBaseline = "middle";
+        const midY = botY + botH / 2;
+
+        ctx.textAlign = "left";
+        ctx.fillStyle = PALETTE.parchment;
+        ctx.fillText(
+          "INSTRUMENT CONTROLS:   [DRAG BLUEPRINT] Steer & Draw   •   [SPACE] Toggle Nib   •   [W/S/A/D] Fine-Tune",
+          42,
+          midY
+        );
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.fillText(
+          "[M] Motor Drive   •   [C] Recalibrate Blueprint",
+          WIDTH - 42,
+          midY
+        );
+        ctx.restore();
+      }
+
       // --- Rendering Zones & Planetary Hazards ---
       function drawDraftingTableZone() {
         const t = ZONES.table;
@@ -741,7 +1175,7 @@
         ctx.fillRect(t.x, t.y + t.h - cornerSize, cornerSize, cornerSize);
         ctx.fillRect(t.x + t.w - cornerSize, t.y + t.h - cornerSize, cornerSize, cornerSize);
 
-        const bp = { x: t.x + 22, y: t.y + 42, w: t.w - 44, h: t.h - 94 };
+        const bp = { x: t.x + 22, y: t.y + 36, w: t.w - 44, h: t.h - 56 };
         ctx.fillStyle = PALETTE.blueprintPaper;
         ctx.fillRect(bp.x, bp.y, bp.w, bp.h);
 
@@ -777,8 +1211,8 @@
         }
 
         ctx.fillStyle = PALETTE.parchment;
-        ctx.font = "bold 13px Georgia, serif";
-        ctx.fillText("DRAFTING TABLE  •  MINIATURE BLUEPRINT (1x)", t.x + 24, t.y + 28);
+        ctx.font = "bold 12px Georgia, serif";
+        ctx.fillText("DRAFTING TABLE  •  MINIATURE BLUEPRINT (1x)", t.x + 24, t.y + 24);
         ctx.restore();
       }
 
@@ -814,24 +1248,12 @@
           }
         }
 
-        ctx.strokeStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.brassDark;
+        ctx.strokeStyle = jamSystem.isJammed ? PALETTE.dangerRed : PALETTE.brassDark;
         ctx.lineWidth = jamSystem.isJammed ? 8 : 6;
         ctx.strokeRect(w.x + 3, w.y + 3, w.w - 6, w.h - 6);
         ctx.strokeStyle = PALETTE.brassLight;
         ctx.lineWidth = 1.5;
         ctx.strokeRect(w.x + 12, w.y + 12, w.w - 24, w.h - 24);
-
-        // Score & Status Plaque
-        ctx.fillStyle = "rgba(11, 16, 27, 0.88)";
-        ctx.fillRect(w.x + 24, w.y + 18, 415, 26);
-        ctx.strokeStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.brassDark;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(w.x + 24, w.y + 18, 415, 26);
-
-        ctx.fillStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.brassLight;
-        ctx.font = "bold 13px Georgia, serif";
-        const statusText = jamSystem.isJammed ? "⚠️ MECHANICAL JAM! STUNNED" : `COMPLETION: ${scoring.completionPercent}%  •  PRECISION: ${scoring.precisionPercent}%`;
-        ctx.fillText(statusText, w.x + 34, w.y + 35);
         ctx.restore();
       }
 
@@ -842,7 +1264,6 @@
           const orbY = arm.pivot.y + Math.sin(angle) * arm.radius;
 
           ctx.save();
-          // Warning Sweep Arc
           ctx.beginPath();
           ctx.arc(arm.pivot.x, arm.pivot.y, arm.radius, angle, angle + Math.PI * 0.75);
           ctx.strokeStyle = jamSystem.warningProximity ? "rgba(239, 83, 80, 0.85)" : PALETTE.warningArc;
@@ -851,7 +1272,6 @@
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // Brass Arm Rod
           ctx.strokeStyle = PALETTE.brassDark;
           ctx.lineWidth = 6;
           ctx.beginPath();
@@ -866,7 +1286,6 @@
           ctx.lineTo(orbX, orbY);
           ctx.stroke();
 
-          // Pivot Gear
           ctx.beginPath();
           ctx.arc(arm.pivot.x, arm.pivot.y, arm.gearRadius, 0, Math.PI * 2);
           ctx.fillStyle = PALETTE.stoneBase;
@@ -875,7 +1294,6 @@
           ctx.strokeStyle = PALETTE.brassLight;
           ctx.stroke();
 
-          // Glowing Celestial Orb
           ctx.beginPath();
           ctx.arc(orbX, orbY, 12, 0, Math.PI * 2);
           ctx.fillStyle = arm.color;
@@ -916,7 +1334,7 @@
         }
       }
 
-      function drawTidalCurrentOverlayAndGauge() {
+      function drawAmbientTideParticles() {
         const absForce = Math.abs(tideSystem.force);
         if (absForce > 0.05) {
           ctx.save();
@@ -937,71 +1355,6 @@
           });
           ctx.restore();
         }
-
-        const gx = ZONES.wall.x + ZONES.wall.w - 292;
-        const gy = ZONES.wall.y + 18;
-        const gw = 268;
-        const gh = 54;
-
-        ctx.save();
-        ctx.fillStyle = "rgba(11, 16, 27, 0.92)";
-        ctx.fillRect(gx, gy, gw, gh);
-        ctx.strokeStyle = tideSystem.phase === "SLACK WATER" ? PALETTE.brassLight : PALETTE.brassDark;
-        ctx.lineWidth = tideSystem.phase === "SLACK WATER" ? 2 : 1;
-        ctx.strokeRect(gx, gy, gw, gh);
-
-        let phaseColor = PALETTE.tideSlack;
-        let arrowText = "• NEUTRAL •";
-        if (tideSystem.phase === "FLOOD") {
-          phaseColor = PALETTE.tideFlood;
-          arrowText = "↗ PUSH RIGHT/UP";
-        } else if (tideSystem.phase === "EBB") {
-          phaseColor = PALETTE.tideEbb;
-          arrowText = "↙ PULL LEFT/DOWN";
-        }
-
-        ctx.font = "bold 12px Georgia, serif";
-        ctx.fillStyle = phaseColor;
-        ctx.textAlign = "left";
-        ctx.fillText(`TIDE: ${tideSystem.phase}`, gx + 12, gy + 20);
-
-        ctx.font = "11px Georgia, serif";
-        ctx.fillStyle = PALETTE.parchmentMuted;
-        ctx.textAlign = "right";
-        ctx.fillText(arrowText, gx + gw - 12, gy + 20);
-
-        const barX = gx + 12;
-        const barY = gy + 30;
-        const barW = gw - 24;
-        const barH = 12;
-        const centerX = barX + barW / 2;
-
-        ctx.fillStyle = "#090d16";
-        ctx.fillRect(barX, barY, barW, barH);
-        ctx.strokeStyle = PALETTE.brassDeep;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(barX, barY, barW, barH);
-
-        const slackHalfW = (barW / 2) * tideSystem.slackThreshold;
-        ctx.fillStyle = "rgba(244, 232, 193, 0.16)";
-        ctx.fillRect(centerX - slackHalfW, barY, slackHalfW * 2, barH);
-
-        const fillW = (barW / 2) * tideSystem.force;
-        ctx.fillStyle = phaseColor;
-        if (fillW >= 0) {
-          ctx.fillRect(centerX, barY + 1, fillW, barH - 2);
-        } else {
-          ctx.fillRect(centerX + fillW, barY + 1, -fillW, barH - 2);
-        }
-
-        ctx.strokeStyle = PALETTE.parchment;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(centerX, barY - 2);
-        ctx.lineTo(centerX, barY + barH + 2);
-        ctx.stroke();
-
-        ctx.restore();
       }
 
       function drawTargetWaypointsOnWall() {
@@ -1145,7 +1498,6 @@
       // --- Render Playing State ---
       function drawPlaying() {
         ctx.save();
-        // Apply Screen Shake Offset if active
         if (jamSystem.screenShakeTimer > 0) {
           const sx = (Math.random() - 0.5) * jamSystem.shakeMagnitude;
           const sy = (Math.random() - 0.5) * jamSystem.shakeMagnitude;
@@ -1163,7 +1515,7 @@
         // Blit Wall Chalk Layer
         ctx.drawImage(wallInkCanvas, ZONES.wall.x, ZONES.wall.y);
 
-        drawTidalCurrentOverlayAndGauge();
+        drawAmbientTideParticles();
         drawStylusTrail();
 
         // Gears & Linkages
@@ -1246,36 +1598,15 @@
         }
         ctx.restore();
 
-        // Draw collision sparks & flash overlay
         drawSparksAndJamFX();
 
-        // Footer Telemetry HUD
-        ctx.save();
-        ctx.fillStyle = "rgba(11, 16, 27, 0.9)";
-        ctx.fillRect(36, HEIGHT - 62, WIDTH - 72, 28);
-        ctx.strokeStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.brassDark;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(36, HEIGHT - 62, WIDTH - 72, 28);
+        // Ornate Brass Instrument HUD at Top & Bottom
+        drawTopAndBottomHUD();
 
-        ctx.fillStyle = jamSystem.isJammed ? "#ef5350" : PALETTE.parchment;
-        ctx.font = "13px Georgia, serif";
-        ctx.textAlign = "left";
-        const statusDisplay = jamSystem.isJammed ? `MECHANISM JAMMED! STUNNED (${Math.ceil(jamSystem.jamTimer)}s)` : `TIDE: ${tideSystem.phase}   |   COMPLETION: ${scoring.completionPercent}%   |   PRECISION: ${scoring.precisionPercent}%`;
-        ctx.fillText(statusDisplay, 50, HEIGHT - 44);
-
-        ctx.textAlign = "right";
-        ctx.fillStyle = PALETTE.brassLight;
-        ctx.fillText(
-          "[DRAG / SPACE] Draw   •   [W/S/A/D] Counter-Steer   •   [M] Motor   •   [C] Reset",
-          WIDTH - 50,
-          HEIGHT - 44
-        );
         ctx.restore();
-
-        ctx.restore(); // restore from screen shake translate
       }
 
-      // --- Title & Completion Overlays ---
+      // --- Title, Win & Game Over Overlays ---
       function drawDecorativeOrrery(cx, cy, time) {
         ctx.save();
         ctx.translate(cx, cy);
@@ -1347,20 +1678,28 @@
         ctx.restore();
       }
 
-      function drawLevelComplete() {
+      function drawEndModal(title, subtitle, accentColor) {
         ctx.save();
         ctx.fillStyle = "rgba(11, 16, 27, 0.9)";
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = PALETTE.brassLight;
+        ctx.fillStyle = accentColor;
         ctx.font = "bold 48px Georgia, 'Times New Roman', serif";
-        ctx.fillText("ALIGNMENT CALIBRATED", WIDTH / 2, HEIGHT / 2 - 60);
+        ctx.fillText(title, WIDTH / 2, HEIGHT / 2 - 65);
 
         ctx.fillStyle = PALETTE.parchment;
-        ctx.font = "24px Georgia, 'Times New Roman', serif";
-        ctx.fillText(`Completion: ${scoring.completionPercent}%   |   Precision: ${scoring.precisionPercent}%`, WIDTH / 2, HEIGHT / 2);
+        ctx.font = "22px Georgia, 'Times New Roman', serif";
+        ctx.fillText(subtitle, WIDTH / 2, HEIGHT / 2 - 15);
+
+        ctx.font = "18px Georgia, 'Times New Roman', serif";
+        ctx.fillStyle = PALETTE.parchmentMuted;
+        ctx.fillText(
+          `Final Completion: ${scoring.completionPercent}% (Goal: ${scoring.targetCompletion}%)   •   Structural Integrity: ${scoring.precisionPercent}%`,
+          WIDTH / 2,
+          HEIGHT / 2 + 25
+        );
 
         const btn = game.restartButton;
         const isHovered = game.mouse.hoveredButton;
@@ -1390,10 +1729,11 @@
             break;
           case STATES.LEVEL_COMPLETE:
             drawPlaying();
-            drawLevelComplete();
+            drawEndModal("ALIGNMENT CALIBRATED", "Celestial blueprint successfully inscribed onto the monumental wall.", PALETTE.goldTraced);
             break;
           case STATES.GAME_OVER:
-            drawLevelComplete();
+            drawPlaying();
+            drawEndModal("STRUCTURAL FAILURE", "Pantograph linkage integrity compromised by jams and stray ink.", PALETTE.dangerRed);
             break;
         }
       }
