@@ -1,10 +1,9 @@
-class OrrerySoundManager {
+\class OrrerySoundManager {
   constructor() {
     this.ctx = null;
     this.isMuted = false;
     this.isInitialized = false;
     
-    // Continuous sound nodes
     this.etchingNode = null;
     this.etchingGain = null;
     this.tideNode = null;
@@ -24,11 +23,18 @@ class OrrerySoundManager {
     }
   }
 
-  // 1. Soft scratching/etching friction sound while nib draws
+  toggleMute() {
+    this.isMuted = !this.isMuted;
+    if (this.isMuted) {
+      this.stopEtching();
+      if (this.tideGain) this.tideGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    }
+    return this.isMuted;
+  }
+
   startEtching() {
     if (!this.isInitialized || this.isMuted || this.etchingNode) return;
     
-    // White noise buffer for friction
     const bufferSize = this.ctx.sampleRate * 2;
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -40,7 +46,6 @@ class OrrerySoundManager {
     this.etchingNode.buffer = buffer;
     this.etchingNode.loop = true;
 
-    // Bandpass filter to sculpt stone/parchment friction texture
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.value = 1400;
@@ -67,7 +72,6 @@ class OrrerySoundManager {
     }
   }
 
-  // 2. Clicking clockwork gear ticks when joints rotate
   playGearTick() {
     if (!this.isInitialized || this.isMuted) return;
 
@@ -89,7 +93,6 @@ class OrrerySoundManager {
     osc.stop(t + 0.04);
   }
 
-  // 3. Low ambient whoosh that shifts pitch during EBB and FLOOD tides
   updateTideWhoosh(force) {
     if (!this.isInitialized || this.isMuted) return;
     const t = this.ctx.currentTime;
@@ -122,18 +125,16 @@ class OrrerySoundManager {
 
     const absForce = Math.abs(force);
     const targetFreq = 120 + absForce * 320;
-    const targetGain = 0.02 + absForce * 0.09;
+    const targetGain = this.isMuted ? 0 : (0.02 + absForce * 0.09);
 
     this.tideFilter.frequency.setTargetAtTime(targetFreq, t, 0.2);
     this.tideGain.gain.setTargetAtTime(targetGain, t, 0.2);
   }
 
-  // 4. Metallic clang and spring-recoil on planetary arm collisions
   playCollisionClang() {
     if (!this.isInitialized || this.isMuted) return;
     const t = this.ctx.currentTime;
 
-    // Dual dissonant oscillators for metallic chime
     [310, 415, 622].forEach(freq => {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -152,7 +153,6 @@ class OrrerySoundManager {
       osc.stop(t + 0.4);
     });
 
-    // Spring recoil noise burst
     const bufferSize = this.ctx.sampleRate * 0.25;
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -178,11 +178,10 @@ class OrrerySoundManager {
     noise.start(t);
   }
 
-  // 5. Grand chime on blueprint / level completion
   playCompletionChime() {
     if (!this.isInitialized || this.isMuted) return;
     const t = this.ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+    const notes = [523.25, 659.25, 783.99, 1046.50];
 
     notes.forEach((freq, idx) => {
       const noteTime = t + idx * 0.12;
@@ -205,11 +204,9 @@ class OrrerySoundManager {
   }
 }
 
-// Instantiate global sound manager
 window.orrerySound = new OrrerySoundManager();
 
-// Auto-initialize audio context on first user click or keypress
-['click', 'keydown', 'mousedown'].forEach(evt => {
+['click', 'keydown', 'pointerdown'].forEach(evt => {
   window.addEventListener(evt, () => {
     if (window.orrerySound && !window.orrerySound.isInitialized) {
       window.orrerySound.init();
