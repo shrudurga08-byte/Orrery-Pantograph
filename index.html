@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orrery Pantograph — Scoring & Accuracy System</title>
+  <title>Orrery Pantograph — Tidal Current System</title>
   <style>
     * {
       box-sizing: border-box;
@@ -70,7 +70,7 @@
       wallInkCanvas.height = ZONES.wall.h;
       const wallInkCtx = wallInkCanvas.getContext("2d");
 
-      // Color Palette (Antique Brass, Parchment, Drafting Table & Stone Wall)
+      // Color Palette
       const PALETTE = {
         bgDark: "#0b101b",
         canvasBg: "#0f1626",
@@ -91,7 +91,10 @@
         goldTraced: "#ffd700",
         targetOutline: "rgba(244, 232, 193, 0.28)",
         targetWallUntraced: "rgba(212, 175, 55, 0.28)",
-        targetWallTraced: "rgba(255, 215, 0, 0.85)"
+        targetWallTraced: "rgba(255, 215, 0, 0.85)",
+        tideFlood: "#4db6ac",
+        tideEbb: "#e57373",
+        tideSlack: "#f4e8c1"
       };
 
       const STATES = {
@@ -101,14 +104,69 @@
         GAME_OVER: "GAME_OVER"
       };
 
+      // --- Tidal Current System ---
+      // Smoothly cycles: FLOOD (+1) -> SLACK WATER (0) -> EBB (-1) -> SLACK WATER (0)
+      const tideSystem = {
+        cycleDuration: 16.0,      // Total cycle length in seconds
+        timer: 0,                 // Current elapsed seconds in cycle
+        phase: "SLACK WATER",     // "FLOOD", "SLACK WATER", or "EBB"
+        force: 0,                 // Normalized current [-1.0 (Ebb) to +1.0 (Flood)]
+        slackThreshold: 0.22,     // Force magnitude below this counts as Slack Water
+        maxPrimaryDrift: 0.32,    // Peak angular drift on primary carrier (rad/s)
+        maxEpicycleDrift: 0.55,   // Peak angular drift on epicycle arm (rad/s)
+        particles: []             // Visual current stream motes
+      };
+
+      function initTideParticles() {
+        tideSystem.particles = [];
+        for (let i = 0; i < 42; i++) {
+          tideSystem.particles.push({
+            x: Math.random() * WIDTH,
+            y: Math.random() * HEIGHT,
+            size: 1.5 + Math.random() * 2.5,
+            speedFactor: 0.7 + Math.random() * 0.6
+          });
+        }
+      }
+
+      function updateTideSystem(dt) {
+        tideSystem.timer = (tideSystem.timer + dt) % tideSystem.cycleDuration;
+        const progress = (tideSystem.timer / tideSystem.cycleDuration) * Math.PI * 2;
+
+        // Smooth sinusoidal curve with flattened peaks and wider zero-crossings for natural slack windows
+        const rawSin = Math.sin(progress);
+        // Apply cubic-blended curve so slack water holds steady briefly around 0
+        tideSystem.force = Math.sign(rawSin) * Math.pow(Math.abs(rawSin), 1.45);
+
+        if (tideSystem.force > tideSystem.slackThreshold) {
+          tideSystem.phase = "FLOOD";
+        } else if (tideSystem.force < -tideSystem.slackThreshold) {
+          tideSystem.phase = "EBB";
+        } else {
+          tideSystem.phase = "SLACK WATER";
+        }
+
+        // Update visual current motes:
+        // FLOOD pushes rightward/upward (+vx, -vy); EBB pulls leftward/downward (-vx, +vy)
+        const baseSpeed = 140 * tideSystem.force;
+        tideSystem.particles.forEach(p => {
+          p.x += baseSpeed * p.speedFactor * dt;
+          p.y -= baseSpeed * 0.45 * p.speedFactor * dt;
+
+          if (p.x > WIDTH) p.x -= WIDTH;
+          if (p.x < 0) p.x += WIDTH;
+          if (p.y > HEIGHT) p.y -= HEIGHT;
+          if (p.y < 0) p.y += HEIGHT;
+        });
+      }
+
       // --- Scoring & Target Path System ---
       const scoring = {
         completionPercent: 0,
         precisionPercent: 100,
         totalInkSamples: 0,
         accurateInkSamples: 0,
-        toleranceRadius: 22, // Pixel tolerance on wall for matching target waypoints
-        inkToleranceRadius: 28 // Tolerance for penalizing stray ink outside target
+        toleranceRadius: 22
       };
 
       const targetPattern = {
@@ -131,7 +189,6 @@
           const bx = mechanism.hub.x + Math.cos(t) * r;
           const by = mechanism.hub.y + Math.sin(t) * r;
 
-          // 1:3 inverted mapping through fixed fulcrum onto giant wall
           const wx = mechanism.fulcrum.x - mechanism.scaleRatio * (bx - mechanism.fulcrum.x);
           const wy = mechanism.fulcrum.y - mechanism.scaleRatio * (by - mechanism.fulcrum.y);
 
@@ -191,7 +248,6 @@
         }
       };
 
-      // --- Off-Screen Wall Ink Layer Helpers ---
       function clearWallInkLayer() {
         wallInkCtx.clearRect(0, 0, wallInkCanvas.width, wallInkCanvas.height);
       }
@@ -223,7 +279,6 @@
         wallInkCtx.restore();
       }
 
-      // --- State & Reset ---
       function setState(newState) {
         game.state = newState;
         if (newState === STATES.PLAYING) {
@@ -242,6 +297,8 @@
         scoring.accurateInkSamples = 0;
         scoring.completionPercent = 0;
         scoring.precisionPercent = 100;
+        tideSystem.timer = 0;
+        initTideParticles();
         clearWallInkLayer();
         buildTargetWaypoints();
         updateForwardKinematics(false);
@@ -408,7 +465,6 @@
             }
             joints.prevNib = { x: joints.nib.x, y: joints.nib.y };
 
-            // --- Evaluate Accuracy & Metrics ---
             scoring.totalInkSamples++;
             let nearWaypoint = false;
             const tol = scoring.toleranceRadius;
@@ -425,16 +481,13 @@
               scoring.accurateInkSamples++;
             }
 
-            // Compute Completion %
             const tracedCount = targetPattern.waypointsWall.filter(wp => wp.traced).length;
             scoring.completionPercent = Math.round((tracedCount / targetPattern.waypointsWall.length) * 100);
 
-            // Compute Precision %
             if (scoring.totalInkSamples > 0) {
               scoring.precisionPercent = Math.round((scoring.accurateInkSamples / scoring.totalInkSamples) * 100);
             }
 
-            // Check Win Condition
             if (scoring.completionPercent >= 92 && game.state === STATES.PLAYING) {
               game.state = STATES.LEVEL_COMPLETE;
             }
@@ -449,15 +502,42 @@
         game.elapsedTime += dt;
 
         if (game.state === STATES.PLAYING) {
+          // 1. Advance Tidal Current Cycle
+          updateTideSystem(dt);
+
           const manualSpeed = 2.2;
           let moved = false;
 
+          // 2. Apply Tidal Current Angular Drift onto Pantograph Joints
+          // FLOOD (+force) pushes linkages rightward/upward; EBB (-force) pulls leftward/downward
+          if (Math.abs(tideSystem.force) > 0.01) {
+            // Vector force direction: FLOOD = (+1, -0.45), EBB = (-1, +0.45)
+            const fx = tideSystem.force;
+            const fy = -tideSystem.force * 0.45;
+
+            // Project linear tidal push into angular torque on primary and epicycle arms
+            const primaryTorque =
+              (-Math.sin(mechanism.primaryAngle) * fx + Math.cos(mechanism.primaryAngle) * fy) *
+              tideSystem.maxPrimaryDrift;
+
+            const totalEpiAngle = mechanism.primaryAngle + mechanism.epicycleAngle;
+            const epicycleTorque =
+              (-Math.sin(totalEpiAngle) * fx + Math.cos(totalEpiAngle) * fy) *
+              tideSystem.maxEpicycleDrift;
+
+            mechanism.primaryAngle += primaryTorque * dt;
+            mechanism.epicycleAngle += epicycleTorque * dt;
+            moved = true;
+          }
+
+          // 3. Apply Automatic Motor Drive if toggled
           if (mechanism.autoDrive) {
             mechanism.primaryAngle += mechanism.primarySpeed * dt;
             mechanism.epicycleAngle += mechanism.epicycleSpeed * dt;
             moved = true;
           }
 
+          // 4. Apply Player Counter-Steering (Keyboard)
           if (game.keys["KeyA"] || game.keys["ArrowLeft"]) {
             mechanism.primaryAngle -= manualSpeed * dt;
             moved = true;
@@ -475,13 +555,19 @@
             moved = true;
           }
 
+          // 5. Apply Continuous Mouse Counter-Steering if holding drag
+          if (mechanism.isDragging) {
+            solveMouseSteering(game.mouse.x, game.mouse.y);
+            moved = false; // already updated inside solveMouseSteering
+          }
+
           if (moved) {
             updateForwardKinematics(true);
           }
         }
       }
 
-      // --- Rendering Zones ---
+      // --- Rendering Zones & Tide Gauges ---
       function drawDraftingTableZone() {
         const t = ZONES.table;
         ctx.save();
@@ -520,7 +606,6 @@
         ctx.lineWidth = 1.5;
         ctx.strokeRect(bp.x + 6, bp.y + 6, bp.w - 12, bp.h - 12);
 
-        // Render target outline on blueprint
         if (targetPattern.waypointsBlueprint.length > 1) {
           ctx.beginPath();
           ctx.moveTo(targetPattern.waypointsBlueprint[0].x, targetPattern.waypointsBlueprint[0].y);
@@ -580,16 +665,116 @@
         ctx.lineWidth = 1.5;
         ctx.strokeRect(w.x + 12, w.y + 12, w.w - 24, w.h - 24);
 
-        // Header Plaque
-        ctx.fillStyle = "rgba(11, 16, 27, 0.85)";
-        ctx.fillRect(w.x + 24, w.y + 18, 430, 24);
+        // Score & Status Plaque
+        ctx.fillStyle = "rgba(11, 16, 27, 0.88)";
+        ctx.fillRect(w.x + 24, w.y + 18, 415, 26);
         ctx.strokeStyle = PALETTE.brassDark;
         ctx.lineWidth = 1;
-        ctx.strokeRect(w.x + 24, w.y + 18, 430, 24);
+        ctx.strokeRect(w.x + 24, w.y + 18, 415, 26);
 
         ctx.fillStyle = PALETTE.brassLight;
         ctx.font = "bold 13px Georgia, serif";
-        ctx.fillText(`WALL (3x)  •  COMPLETION: ${scoring.completionPercent}%  •  PRECISION: ${scoring.precisionPercent}%`, w.x + 32, w.y + 34);
+        ctx.fillText(
+          `WALL (3x)  •  COMPLETION: ${scoring.completionPercent}%  •  PRECISION: ${scoring.precisionPercent}%`,
+          w.x + 34,
+          w.y + 35
+        );
+        ctx.restore();
+      }
+
+      function drawTidalCurrentOverlayAndGauge() {
+        // 1. Subtle Ambient Current Flow Lines across the workspace
+        const absForce = Math.abs(tideSystem.force);
+        if (absForce > 0.05) {
+          ctx.save();
+          const isFlood = tideSystem.force > 0;
+          ctx.strokeStyle = isFlood ? PALETTE.tideFlood : PALETTE.tideEbb;
+          ctx.globalAlpha = absForce * 0.22;
+          ctx.lineWidth = 1.5;
+
+          const streakLen = 18 + absForce * 36;
+          tideSystem.particles.forEach(p => {
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(
+              p.x - (isFlood ? 1 : -1) * streakLen,
+              p.y + (isFlood ? 0.45 : -0.45) * streakLen
+            );
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
+
+        // 2. Brass Tidal Gauge Widget (Top-Right of Monumental Wall)
+        const gx = ZONES.wall.x + ZONES.wall.w - 292;
+        const gy = ZONES.wall.y + 18;
+        const gw = 268;
+        const gh = 54;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(11, 16, 27, 0.92)";
+        ctx.fillRect(gx, gy, gw, gh);
+        ctx.strokeStyle = tideSystem.phase === "SLACK WATER" ? PALETTE.brassLight : PALETTE.brassDark;
+        ctx.lineWidth = tideSystem.phase === "SLACK WATER" ? 2 : 1;
+        ctx.strokeRect(gx, gy, gw, gh);
+
+        // Phase Title & Drift Direction Hint
+        let phaseColor = PALETTE.tideSlack;
+        let arrowText = "• NEUTRAL •";
+        if (tideSystem.phase === "FLOOD") {
+          phaseColor = PALETTE.tideFlood;
+          arrowText = "↗ PUSH RIGHT/UP";
+        } else if (tideSystem.phase === "EBB") {
+          phaseColor = PALETTE.tideEbb;
+          arrowText = "↙ PULL LEFT/DOWN";
+        }
+
+        ctx.font = "bold 12px Georgia, serif";
+        ctx.fillStyle = phaseColor;
+        ctx.textAlign = "left";
+        ctx.fillText(`TIDE: ${tideSystem.phase}`, gx + 12, gy + 20);
+
+        ctx.font = "11px Georgia, serif";
+        ctx.fillStyle = PALETTE.parchmentMuted;
+        ctx.textAlign = "right";
+        ctx.fillText(arrowText, gx + gw - 12, gy + 20);
+
+        // Bipolar Tide Meter Bar (Left = EBB [-1], Center = SLACK [0], Right = FLOOD [+1])
+        const barX = gx + 12;
+        const barY = gy + 30;
+        const barW = gw - 24;
+        const barH = 12;
+        const centerX = barX + barW / 2;
+
+        // Track background
+        ctx.fillStyle = "#090d16";
+        ctx.fillRect(barX, barY, barW, barH);
+        ctx.strokeStyle = PALETTE.brassDeep;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(barX, barY, barW, barH);
+
+        // Slack Water Safe Zone Band in center
+        const slackHalfW = (barW / 2) * tideSystem.slackThreshold;
+        ctx.fillStyle = "rgba(244, 232, 193, 0.16)";
+        ctx.fillRect(centerX - slackHalfW, barY, slackHalfW * 2, barH);
+
+        // Active Current Needle / Fill
+        const fillW = (barW / 2) * tideSystem.force;
+        ctx.fillStyle = phaseColor;
+        if (fillW >= 0) {
+          ctx.fillRect(centerX, barY + 1, fillW, barH - 2);
+        } else {
+          ctx.fillRect(centerX + fillW, barY + 1, -fillW, barH - 2);
+        }
+
+        // Center zero-tick mark
+        ctx.strokeStyle = PALETTE.parchment;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(centerX, barY - 2);
+        ctx.lineTo(centerX, barY + barH + 2);
+        ctx.stroke();
+
         ctx.restore();
       }
 
@@ -742,6 +927,9 @@
         // Blit Wall Chalk Layer
         ctx.drawImage(wallInkCanvas, ZONES.wall.x, ZONES.wall.y);
 
+        // Ambient Current Streamlines & Tidal Gauge
+        drawTidalCurrentOverlayAndGauge();
+
         drawStylusTrail();
 
         // Gears & Linkages
@@ -836,7 +1024,7 @@
         ctx.font = "13px Georgia, serif";
         ctx.textAlign = "left";
         ctx.fillText(
-          `COMPLETION: ${scoring.completionPercent}%   |   PRECISION: ${scoring.precisionPercent}%   |   ${mechanism.penDown ? "PEN DOWN" : "PEN UP"}`,
+          `COMPLETION: ${scoring.completionPercent}%   |   PRECISION: ${scoring.precisionPercent}%   |   TIDE: ${tideSystem.phase}`,
           50,
           HEIGHT - 44
         );
@@ -844,7 +1032,7 @@
         ctx.textAlign = "right";
         ctx.fillStyle = PALETTE.brassLight;
         ctx.fillText(
-          "[DRAG / SPACE] Draw   •   [W/S/A/D] Fine-Tune   •   [M] Motor   •   [C] Reset",
+          "[DRAG / SPACE] Draw   •   [W/S/A/D] Counter-Steer   •   [M] Motor   •   [C] Reset",
           WIDTH - 50,
           HEIGHT - 44
         );
@@ -902,7 +1090,7 @@
 
         ctx.fillStyle = PALETTE.parchmentMuted;
         ctx.font = "italic 22px Georgia, 'Times New Roman', serif";
-        ctx.fillText("Celestial Mechanics & Precision Tracing", WIDTH / 2, 362);
+        ctx.fillText("Celestial Mechanics & Tidal Drafting Instrument", WIDTH / 2, 362);
 
         const btn = game.startButton;
         const isHovered = game.mouse.hoveredButton;
@@ -965,7 +1153,7 @@
             drawPlaying();
             break;
           case STATES.LEVEL_COMPLETE:
-            drawPlaying(); // Keep background state visible behind modal
+            drawPlaying();
             drawLevelComplete();
             break;
           case STATES.GAME_OVER:
