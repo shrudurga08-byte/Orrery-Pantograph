@@ -1,114 +1,218 @@
-// --- Game State Completion & Reset Extensions (Level 2 Completion Logic) ---
-
-  function checkLevelCompletionConditions() {
-    if (game.state !== STATES.PLAYING) return;
-
-    // Check Win Condition: Completion >= 90% and Precision/Integrity > 50%
-    if (scoring.completionPercent >= scoring.targetCompletion && scoring.precisionPercent > 50) {
-      game.state = STATES.LEVEL_COMPLETE;
-      canvas.style.cursor = "default";
-    }
-  }
-
-  // Bind Instant Zero-Latency Reset (R Key) & Enter Key Confirmation
-  window.addEventListener("keydown", (e) => {
-    game.keys[e.code] = true;
-
-    // Instant Zero-Latency Reset via 'KeyR' from any state
-    if (e.code === "KeyR") {
-      e.preventDefault();
-      setState(STATES.PLAYING);
-      return;
-    }
-
-    if (e.key === "Enter" && (game.state === STATES.MENU || game.state === STATES.LEVEL_COMPLETE || game.state === STATES.GAME_OVER)) {
-      setState(STATES.PLAYING);
-    } else if (game.state === STATES.PLAYING && !jamSystem.isJammed) {
-      if (e.code === "Space") {
-        e.preventDefault();
-        mechanism.penDown = !mechanism.penDown;
-        mechanism.joints.prevNib = mechanism.penDown
-          ? { x: mechanism.joints.nib.x, y: mechanism.joints.nib.y }
-          : null;
-      } else if (e.code === "KeyM") {
-        mechanism.autoDrive = !mechanism.autoDrive;
-      } else if (e.code === "KeyC") {
-        resetMechanism();
-      }
-    }
-  });
-
-  // Updated Crisp Brass Summary Card & Victory Screen Modal for Level Complete
-  function drawLevelCompleteModal(title, subtitle, accentColor) {
-    ctx.save();
-    // Backdrop shadow overlay
-    ctx.fillStyle = "rgba(11, 16, 27, 0.88)";
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-    const cardW = 620;
-    const cardH = 380;
-    const cardX = WIDTH / 2 - cardW / 2;
-    const cardY = HEIGHT / 2 - cardH / 2;
-
-    // Render Brass Corner Bezel Card Base
-    drawBrassCornerBezel(cardX, cardY, cardW, cardH);
-
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    // Title
-    ctx.fillStyle = accentColor;
-    ctx.font = "bold 36px Georgia, 'Times New Roman', serif";
-    ctx.fillText(title, WIDTH / 2, cardY + 54);
-
-    // Subtitle
-    ctx.fillStyle = PALETTE.parchment;
-    ctx.font = "italic 18px Georgia, 'Times New Roman', serif";
-    ctx.fillText(subtitle, WIDTH / 2, cardY + 102);
-
-    // Divider Line
-    ctx.strokeStyle = PALETTE.brassLight;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(cardX + 60, cardY + 135);
-    ctx.lineTo(cardX + cardW - 60, cardY + 135);
-    ctx.stroke();
-
-    // Stats Grid readout inside card
-    ctx.font = "bold 15px Georgia, serif";
-    ctx.fillStyle = PALETTE.brassLight;
-    ctx.textAlign = "left";
-    ctx.fillText("FINAL COMPLETION:", cardX + 70, cardY + 175);
-    ctx.fillText("STRUCTURAL INTEGRITY:", cardX + 70, cardY + 215);
-    ctx.fillText("CHAMBER STATUS:", cardX + 70, cardY + 255);
-
-    ctx.textAlign = "right";
-    ctx.fillStyle = PALETTE.goldTraced;
-    ctx.fillText(`${scoring.completionPercent}% (Target: ${scoring.targetCompletion}%)`, cardX + cardW - 70, cardY + 175);
+class OrrerySoundManager {
+  constructor() {
+    this.ctx = null;
+    this.isMuted = false;
+    this.isInitialized = false;
     
-    ctx.fillStyle = scoring.precisionPercent > 50 ? PALETTE.brassLight : PALETTE.dangerRed;
-    ctx.fillText(`${scoring.precisionPercent}%`, cardX + cardW - 70, cardY + 215);
-
-    ctx.fillStyle = PALETTE.tideFlood;
-    ctx.fillText("VICTORY (LEVEL 2 CLEARED)", cardX + cardW - 70, cardY + 255);
-
-    // 'Next Level' / 'Victory' Action Button
-    const btn = game.restartButton;
-    btn.x = WIDTH / 2 - 130;
-    btn.y = cardY + cardH - 75;
-    btn.label = "NEXT LEVEL / VICTORY";
-
-    const isHovered = game.mouse.hoveredButton;
-    ctx.fillStyle = isHovered ? PALETTE.brassDark : "rgba(15, 22, 38, 0.95)";
-    ctx.fillRect(btn.x, btn.y, btn.width, btn.height);
-    ctx.strokeStyle = isHovered ? PALETTE.parchment : PALETTE.brassLight;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(btn.x, btn.y, btn.width, btn.height);
-
-    ctx.textAlign = "center";
-    ctx.fillStyle = isHovered ? PALETTE.parchment : PALETTE.brassLight;
-    ctx.font = "bold 16px Georgia, 'Times New Roman', serif";
-    ctx.fillText(btn.label, btn.x + btn.width / 2, btn.y + btn.height / 2 + 1);
-
-    ctx.restore();
+    // Continuous sound nodes
+    this.etchingNode = null;
+    this.etchingGain = null;
+    this.tideNode = null;
+    this.tideFilter = null;
+    this.tideGain = null;
   }
+
+  init() {
+    if (this.isInitialized) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    
+    this.ctx = new AudioCtx();
+    this.isInitialized = true;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+
+  // 1. Soft scratching/etching friction sound while nib draws
+  startEtching() {
+    if (!this.isInitialized || this.isMuted || this.etchingNode) return;
+    
+    // White noise buffer for friction
+    const bufferSize = this.ctx.sampleRate * 2;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    this.etchingNode = this.ctx.createBufferSource();
+    this.etchingNode.buffer = buffer;
+    this.etchingNode.loop = true;
+
+    // Bandpass filter to sculpt stone/parchment friction texture
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1400;
+    filter.Q.value = 2.5;
+
+    this.etchingGain = this.ctx.createGain();
+    this.etchingGain.gain.setValueAtTime(0.08, this.ctx.currentTime);
+
+    this.etchingNode.connect(filter);
+    filter.connect(this.etchingGain);
+    this.etchingGain.connect(this.ctx.destination);
+
+    this.etchingNode.start();
+  }
+
+  stopEtching() {
+    if (this.etchingNode) {
+      try {
+        this.etchingNode.stop();
+        this.etchingNode.disconnect();
+      } catch (e) {}
+      this.etchingNode = null;
+      this.etchingGain = null;
+    }
+  }
+
+  // 2. Clicking clockwork gear ticks when joints rotate
+  playGearTick() {
+    if (!this.isInitialized || this.isMuted) return;
+
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(420, t);
+    osc.frequency.exponentialRampToValueAtTime(80, t + 0.03);
+
+    gain.gain.setValueAtTime(0.12, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+
+    osc.start(t);
+    osc.stop(t + 0.04);
+  }
+
+  // 3. Low ambient whoosh that shifts pitch during EBB and FLOOD tides
+  updateTideWhoosh(force) {
+    if (!this.isInitialized || this.isMuted) return;
+    const t = this.ctx.currentTime;
+
+    if (!this.tideNode) {
+      const bufferSize = this.ctx.sampleRate * 3;
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+
+      this.tideNode = this.ctx.createBufferSource();
+      this.tideNode.buffer = buffer;
+      this.tideNode.loop = true;
+
+      this.tideFilter = this.ctx.createBiquadFilter();
+      this.tideFilter.type = 'lowpass';
+      this.tideFilter.frequency.value = 180;
+
+      this.tideGain = this.ctx.createGain();
+      this.tideGain.gain.value = 0.04;
+
+      this.tideNode.connect(this.tideFilter);
+      this.tideFilter.connect(this.tideGain);
+      this.tideGain.connect(this.ctx.destination);
+
+      this.tideNode.start();
+    }
+
+    const absForce = Math.abs(force);
+    const targetFreq = 120 + absForce * 320;
+    const targetGain = 0.02 + absForce * 0.09;
+
+    this.tideFilter.frequency.setTargetAtTime(targetFreq, t, 0.2);
+    this.tideGain.gain.setTargetAtTime(targetGain, t, 0.2);
+  }
+
+  // 4. Metallic clang and spring-recoil on planetary arm collisions
+  playCollisionClang() {
+    if (!this.isInitialized || this.isMuted) return;
+    const t = this.ctx.currentTime;
+
+    // Dual dissonant oscillators for metallic chime
+    [310, 415, 622].forEach(freq => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.4, t + 0.35);
+
+      gain.gain.setValueAtTime(0.15, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start(t);
+      osc.stop(t + 0.4);
+    });
+
+    // Spring recoil noise burst
+    const bufferSize = this.ctx.sampleRate * 0.25;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.06));
+    }
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 800;
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.25, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(this.ctx.destination);
+
+    noise.start(t);
+  }
+
+  // 5. Grand chime on blueprint / level completion
+  playCompletionChime() {
+    if (!this.isInitialized || this.isMuted) return;
+    const t = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+
+    notes.forEach((freq, idx) => {
+      const noteTime = t + idx * 0.12;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, noteTime);
+
+      gain.gain.setValueAtTime(0, noteTime);
+      gain.gain.linearRampToValueAtTime(0.2, noteTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, noteTime + 0.9);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start(noteTime);
+      osc.stop(noteTime + 0.95);
+    });
+  }
+}
+
+// Instantiate global sound manager
+window.orrerySound = new OrrerySoundManager();
+
+// Auto-initialize audio context on first user click or keypress
+['click', 'keydown', 'mousedown'].forEach(evt => {
+  window.addEventListener(evt, () => {
+    if (window.orrerySound && !window.orrerySound.isInitialized) {
+      window.orrerySound.init();
+    }
+  }, { once: true });
+});
