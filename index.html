@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orrery Pantograph — Ornate Brass Instrument HUD</title>
+  <title>Orrery Pantograph — Level 1: Tutorial Chamber</title>
   <style>
     * {
       box-sizing: border-box;
@@ -59,7 +59,6 @@
       const HEIGHT = 720;
 
       // Zone Layout Definitions (Left Drafting Table & Right Stone/Brass Wall)
-      // Top & Bottom margins cleared cleanly for the ornate brass HUD instruments
       const ZONES = {
         table: { x: 24, y: 66, w: 456, h: HEIGHT - 122 },
         wall: { x: 504, y: 66, w: WIDTH - 528, h: HEIGHT - 122 }
@@ -92,15 +91,15 @@
         cyanTrace: "#64d8cb",
         goldChalk: "#f6dfa4",
         goldTraced: "#ffd700",
-        targetOutline: "rgba(244, 232, 193, 0.28)",
-        targetWallUntraced: "rgba(212, 175, 55, 0.28)",
+        targetOutline: "rgba(244, 232, 193, 0.32)",
+        targetWallUntraced: "rgba(212, 175, 55, 0.3)",
         targetWallTraced: "rgba(255, 215, 0, 0.85)",
         tideFlood: "#4db6ac",
         tideEbb: "#e57373",
         tideSlack: "#f4e8c1",
         planetOrb1: "#ffb74d",
         planetOrb2: "#ba68c8",
-        warningArc: "rgba(239, 83, 80, 0.45)",
+        warningArc: "rgba(239, 83, 80, 0.3)",
         sparkColor: "#ffca28",
         jamRed: "rgba(239, 83, 80, 0.35)",
         dangerRed: "#ef5350"
@@ -113,27 +112,27 @@
         GAME_OVER: "GAME_OVER"
       };
 
-      // --- Tidal Current System ---
+      // --- Level 1: Gentle Tutorial Tide System ---
       const tideSystem = {
-        cycleDuration: 16.0,
+        cycleDuration: 22.0,      // Slower cycle for relaxed tutorial pacing
         timer: 0,
         phase: "SLACK WATER",
         force: 0,
-        slackThreshold: 0.22,
-        maxPrimaryDrift: 0.32,
-        maxEpicycleDrift: 0.55,
-        timeToNextReversal: 8.0,
+        slackThreshold: 0.38,     // Wider slack water window (safe drafting zone)
+        maxPrimaryDrift: 0.12,    // Gentle drift intensity
+        maxEpicycleDrift: 0.20,
+        timeToNextReversal: 11.0,
         particles: []
       };
 
       function initTideParticles() {
         tideSystem.particles = [];
-        for (let i = 0; i < 42; i++) {
+        for (let i = 0; i < 28; i++) {
           tideSystem.particles.push({
             x: Math.random() * WIDTH,
             y: Math.random() * HEIGHT,
-            size: 1.5 + Math.random() * 2.5,
-            speedFactor: 0.7 + Math.random() * 0.6
+            size: 1.2 + Math.random() * 2.0,
+            speedFactor: 0.5 + Math.random() * 0.4
           });
         }
       }
@@ -143,9 +142,8 @@
         const halfCycle = tideSystem.cycleDuration * 0.5;
         const progress = (tideSystem.timer / tideSystem.cycleDuration) * Math.PI * 2;
         const rawSin = Math.sin(progress);
-        tideSystem.force = Math.sign(rawSin) * Math.pow(Math.abs(rawSin), 1.45);
+        tideSystem.force = Math.sign(rawSin) * Math.pow(Math.abs(rawSin), 1.6);
 
-        // Countdown to next half-cycle zero crossing (reversal)
         if (tideSystem.timer < halfCycle) {
           tideSystem.timeToNextReversal = Math.max(0, halfCycle - tideSystem.timer);
         } else {
@@ -160,10 +158,10 @@
           tideSystem.phase = "SLACK WATER";
         }
 
-        const baseSpeed = 140 * tideSystem.force;
+        const baseSpeed = 80 * tideSystem.force;
         tideSystem.particles.forEach(p => {
           p.x += baseSpeed * p.speedFactor * dt;
-          p.y -= baseSpeed * 0.45 * p.speedFactor * dt;
+          p.y -= baseSpeed * 0.3 * p.speedFactor * dt;
 
           if (p.x > WIDTH) p.x -= WIDTH;
           if (p.x < 0) p.x += WIDTH;
@@ -172,58 +170,33 @@
         });
       }
 
-      // --- Rotating Planetary Arms & Mechanical Hazards ---
+      // --- Level 1: Parked Safe Outer Orbit Planetary Hazards ---
       const planetarySystem = {
         arms: [
           {
             pivot: { x: 488, y: 235 },
-            radius: 92,
+            radius: 175,          // Parked far away in outer orbit so they don't interfere
             gearRadius: 26,
-            baseSpeed: 0.75,
-            retrogradeInterval: 9.0,
-            retrogradeDuration: 2.8,
+            baseSpeed: 0.20,      // Very slow
+            retrogradeInterval: 30.0,
+            retrogradeDuration: 1.0,
             color: PALETTE.planetOrb1
           },
           {
             pivot: { x: 488, y: 505 },
-            radius: 104,
+            radius: 185,
             gearRadius: 30,
-            baseSpeed: -0.60,
-            retrogradeInterval: 11.0,
-            retrogradeDuration: 3.2,
+            baseSpeed: -0.15,
+            retrogradeInterval: 30.0,
+            retrogradeDuration: 1.0,
             color: PALETTE.planetOrb2
           }
         ],
         getRetrogradeStatus(time) {
-          let isRetrograde = false;
-          let isWarning = false;
-          let minCountdown = 99;
-
-          this.arms.forEach(arm => {
-            const cycleTime = time % arm.retrogradeInterval;
-            const retroStart = arm.retrogradeInterval - arm.retrogradeDuration;
-            if (cycleTime >= retroStart) {
-              isRetrograde = true;
-              minCountdown = 0;
-            } else {
-              const timeUntil = retroStart - cycleTime;
-              if (timeUntil < minCountdown) minCountdown = timeUntil;
-              if (timeUntil <= 2.2) {
-                isWarning = true;
-              }
-            }
-          });
-
-          return { isRetrograde, isWarning, minCountdown };
+          return { isRetrograde: false, isWarning: false, minCountdown: 25.0 };
         },
         getArmAngle(arm, time) {
-          const cycleTime = time % arm.retrogradeInterval;
-          let speedMultiplier = 1.0;
-          if (cycleTime >= arm.retrogradeInterval - arm.retrogradeDuration) {
-            const retroProgress = (cycleTime - (arm.retrogradeInterval - arm.retrogradeDuration)) / arm.retrogradeDuration;
-            speedMultiplier = 1.0 - 2.4 * Math.sin(retroProgress * Math.PI);
-          }
-          return time * arm.baseSpeed * speedMultiplier;
+          return time * arm.baseSpeed;
         }
       };
 
@@ -268,13 +241,14 @@
       // --- Scoring & Structural Integrity / Precision ---
       const scoring = {
         completionPercent: 0,
-        targetCompletion: 90,   // Target 90% to win
-        precisionPercent: 100,  // Structural Integrity / Precision (Game Over if 0%)
+        targetCompletion: 90,
+        precisionPercent: 100,
         totalInkSamples: 0,
         accurateInkSamples: 0,
-        toleranceRadius: 22
+        toleranceRadius: 26         // Generous tolerance for Level 1 tutorial
       };
 
+      // --- Level 1 Blueprint: Simple Geometric Star-Compass / Octagon Constellation ---
       const targetPattern = {
         waypointsBlueprint: [],
         waypointsWall: []
@@ -284,14 +258,14 @@
         targetPattern.waypointsBlueprint = [];
         targetPattern.waypointsWall = [];
 
-        const steps = 120;
-        const baseR = 50;
-        const lobeAmp = 24;
-        const lobes = 5;
+        // 8-point star / octagon geometric constellation
+        const steps = 96;
+        const R = 46;
 
         for (let i = 0; i < steps; i++) {
           const t = (i / steps) * Math.PI * 2;
-          const r = baseR + lobeAmp * Math.cos(lobes * t);
+          // Star-compass parametric formula
+          const r = R * (0.8 + 0.25 * Math.sin(4 * t));
           const bx = mechanism.hub.x + Math.cos(t) * r;
           const by = mechanism.hub.y + Math.sin(t) * r;
 
@@ -343,7 +317,7 @@
           y: 460,
           width: 260,
           height: 58,
-          label: "START"
+          label: "BEGIN LEVEL 1"
         },
         restartButton: {
           x: WIDTH / 2 - 130,
@@ -533,7 +507,6 @@
         updateForwardKinematics(true);
       }
 
-      // --- Collision Detection & Mechanical Jam ---
       function distPointToSegment(px, py, x1, y1, x2, y2) {
         const l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
         if (l2 === 0) return Math.hypot(px - x1, py - y1);
@@ -593,7 +566,6 @@
         mechanism.joints.prevNib = null;
         jamSystem.screenShakeTimer = 0.45;
 
-        // Structural Integrity / Precision drop
         scoring.precisionPercent = Math.max(0, scoring.precisionPercent - 18);
         spawnSparks(x, y);
 
@@ -602,7 +574,6 @@
         }
       }
 
-      // --- Forward Kinematics & Scoring Evaluation ---
       function updateForwardKinematics(allowInk = true) {
         const { hub, primaryRadius, epicycleRadius, primaryAngle, epicycleAngle, fulcrum, scaleRatio, joints } = mechanism;
 
@@ -659,8 +630,7 @@
             if (nearWaypoint) {
               scoring.accurateInkSamples++;
             } else {
-              // Gradual integrity/precision erosion for stray ink outside target tolerance
-              if (scoring.totalInkSamples % 4 === 0) {
+              if (scoring.totalInkSamples % 6 === 0) {
                 scoring.precisionPercent = Math.max(0, scoring.precisionPercent - 1);
               }
             }
@@ -668,7 +638,6 @@
             const tracedCount = targetPattern.waypointsWall.filter(wp => wp.traced).length;
             scoring.completionPercent = Math.round((tracedCount / targetPattern.waypointsWall.length) * 100);
 
-            // Check Win (90% Completion) or Game Over (0% Structural Integrity / Precision)
             if (scoring.precisionPercent <= 0 && game.state === STATES.PLAYING) {
               game.state = STATES.GAME_OVER;
             } else if (scoring.completionPercent >= scoring.targetCompletion && game.state === STATES.PLAYING) {
@@ -680,7 +649,6 @@
         }
       }
 
-      // --- Update Loop ---
       function update(dt) {
         game.elapsedTime += dt;
 
@@ -758,7 +726,6 @@
         }
       }
 
-      // --- Ornate Brass Instrument HUD Renderers ---
       function drawBrassCornerBezel(x, y, w, h) {
         ctx.save();
         ctx.fillStyle = PALETTE.hudBg;
@@ -772,7 +739,6 @@
         ctx.lineWidth = 1;
         ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
 
-        // Corner Brass Rivets
         const rOffsets = [
           [x + 6, y + 6],
           [x + w - 6, y + 6],
@@ -788,7 +754,6 @@
         ctx.restore();
       }
 
-      // 1. Sweeping Semicircular Tide Gauge (Top Center)
       function drawSemicircularTideGauge(cx, topY) {
         const panelW = 350;
         const panelH = 88;
@@ -801,7 +766,6 @@
         const dialCy = topY + 62;
         const radius = 44;
 
-        // Outer Brass Semicircle Arch
         ctx.beginPath();
         ctx.arc(dialCx, dialCy, radius, Math.PI, 0, false);
         ctx.lineWidth = 8;
@@ -814,28 +778,24 @@
         ctx.strokeStyle = PALETTE.brassLight;
         ctx.stroke();
 
-        // EBB Zone Arc (Left Quadrant: PI to 1.43*PI)
         ctx.beginPath();
         ctx.arc(dialCx, dialCy, radius, Math.PI, Math.PI * 1.43, false);
         ctx.lineWidth = 6;
         ctx.strokeStyle = "rgba(229, 115, 115, 0.45)";
         ctx.stroke();
 
-        // SLACK WATER Zone Arc (Top Crown: 1.43*PI to 1.57*PI)
         ctx.beginPath();
         ctx.arc(dialCx, dialCy, radius, Math.PI * 1.43, Math.PI * 1.57, false);
         ctx.lineWidth = 6;
         ctx.strokeStyle = "rgba(244, 232, 193, 0.7)";
         ctx.stroke();
 
-        // FLOOD Zone Arc (Right Quadrant: 1.57*PI to 2*PI)
         ctx.beginPath();
         ctx.arc(dialCx, dialCy, radius, Math.PI * 1.57, Math.PI * 2, false);
         ctx.lineWidth = 6;
         ctx.strokeStyle = "rgba(77, 182, 172, 0.45)";
         ctx.stroke();
 
-        // Graduation Tick Marks
         for (let i = 0; i <= 10; i++) {
           const tickAngle = Math.PI + (i / 10) * Math.PI;
           const innerR = i % 5 === 0 ? radius - 9 : radius - 5;
@@ -847,7 +807,6 @@
           ctx.stroke();
         }
 
-        // Sweeping Brass Needle (force -1 -> PI, 0 -> 1.5*PI, +1 -> 2*PI)
         const needleAngle = Math.PI * 1.5 + tideSystem.force * (Math.PI * 0.48);
         const nx = dialCx + Math.cos(needleAngle) * (radius - 2);
         const ny = dialCy + Math.sin(needleAngle) * (radius - 2);
@@ -859,7 +818,6 @@
         ctx.lineWidth = 2.5;
         ctx.stroke();
 
-        // Needle Pivot Cap
         ctx.beginPath();
         ctx.arc(dialCx, dialCy, 6, 0, Math.PI * 2);
         ctx.fillStyle = PALETTE.brassLight;
@@ -868,7 +826,6 @@
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        // Labels on Left & Right Wings of Tide Gauge
         ctx.font = "bold 11px Georgia, serif";
         ctx.textAlign = "left";
         ctx.fillStyle = PALETTE.tideEbb;
@@ -876,7 +833,7 @@
 
         ctx.fillStyle = PALETTE.parchmentMuted;
         ctx.font = "11px Georgia, serif";
-        ctx.fillText(`DRIFT: ${Math.round(Math.abs(tideSystem.force) * 100)}%`, px + 14, topY + 42);
+        ctx.fillText(`GENTLE TIDE`, px + 14, topY + 42);
 
         ctx.textAlign = "right";
         ctx.font = "bold 11px Georgia, serif";
@@ -887,22 +844,18 @@
         ctx.font = "11px Georgia, serif";
         ctx.fillText(`REV: ${tideSystem.timeToNextReversal.toFixed(1)}s`, px + panelW - 14, topY + 42);
 
-        // Phase Readout Plaque below pivot
         ctx.textAlign = "center";
         ctx.font = "bold 11px Georgia, serif";
         ctx.fillStyle = tideSystem.phase === "SLACK WATER"
           ? PALETTE.tideSlack
           : (tideSystem.phase === "FLOOD" ? PALETTE.tideFlood : PALETTE.tideEbb);
-        ctx.fillText(tideSystem.phase, dialCx, topY + 80);
+        ctx.fillText(`${tideSystem.phase} (TUTORIAL)`, dialCx, topY + 80);
 
         ctx.restore();
       }
 
-      // 2. Ornate Brass Pressure Dial (for Completion % and Structural Integrity / Precision %)
       function drawBrassPressureDial(cx, cy, radius, value, maxVal, label, subLabel, accentColor, targetMark = null) {
         ctx.save();
-
-        // Outer Brass Casing
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, Math.PI * 2);
         ctx.fillStyle = "#0a0f1a";
@@ -917,7 +870,6 @@
         ctx.strokeStyle = PALETTE.brassLight;
         ctx.stroke();
 
-        // Sweep Arc (from 135 deg to 405 deg -> 270 deg span)
         const startA = Math.PI * 0.75;
         const spanA = Math.PI * 1.5;
         const endA = startA + spanA;
@@ -928,7 +880,6 @@
         ctx.strokeStyle = "rgba(244, 232, 193, 0.14)";
         ctx.stroke();
 
-        // Active Value Arc
         const clampedRatio = Math.max(0, Math.min(1, value / maxVal));
         ctx.beginPath();
         ctx.arc(cx, cy, radius - 8, startA, startA + spanA * clampedRatio);
@@ -936,7 +887,6 @@
         ctx.strokeStyle = accentColor;
         ctx.stroke();
 
-        // Optional Target Threshold Tick (e.g., 90% Target)
         if (targetMark !== null) {
           const targetA = startA + spanA * (targetMark / maxVal);
           ctx.beginPath();
@@ -947,7 +897,6 @@
           ctx.stroke();
         }
 
-        // Dial Needle
         const needleA = startA + spanA * clampedRatio;
         ctx.beginPath();
         ctx.moveTo(cx, cy);
@@ -956,89 +905,50 @@
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        // Center Brass Pin
         ctx.beginPath();
         ctx.arc(cx, cy, 4, 0, Math.PI * 2);
         ctx.fillStyle = PALETTE.brassLight;
         ctx.fill();
 
-        // Digital / Engraved Numeric Readout at Bottom of Dial
         ctx.textAlign = "center";
         ctx.font = "bold 12px Georgia, serif";
         ctx.fillStyle = accentColor;
         ctx.fillText(`${Math.round(value)}%`, cx, cy + radius - 7);
-
         ctx.restore();
-
-        // Side Label Text
-        return { label, subLabel };
       }
 
-      // 3. Pulsing Retrograde Indicator Icon (Top-Right Wing)
       function drawRetrogradeIndicator(x, y, w, h) {
         drawBrassCornerBezel(x, y, w, h);
-
-        const status = planetarySystem.getRetrogradeStatus(game.elapsedTime);
-        const pulse = 0.5 + 0.5 * Math.sin(game.elapsedTime * 8);
 
         ctx.save();
         const iconCx = x + 32;
         const iconCy = y + h / 2;
 
-        // Rotating / Reversing Orbital Ring Icon
         ctx.beginPath();
         ctx.arc(iconCx, iconCy, 14, 0, Math.PI * 2);
-        if (status.isRetrograde) {
-          ctx.strokeStyle = PALETTE.dangerRed;
-          ctx.lineWidth = 2.5;
-        } else if (status.isWarning) {
-          ctx.strokeStyle = `rgba(255, 183, 77, ${0.4 + 0.6 * pulse})`;
-          ctx.lineWidth = 2.5;
-        } else {
-          ctx.strokeStyle = PALETTE.brassDark;
-          ctx.lineWidth = 1.5;
-        }
+        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        // Retrograde Glyph (℞)
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.font = "bold 16px Georgia, serif";
-        ctx.fillStyle = status.isRetrograde
-          ? PALETTE.dangerRed
-          : (status.isWarning ? `rgba(255, 202, 40, ${0.5 + 0.5 * pulse})` : PALETTE.parchmentMuted);
+        ctx.fillStyle = PALETTE.parchmentMuted;
         ctx.fillText("℞", iconCx, iconCy + 1);
 
-        // Text Readout
         ctx.textAlign = "left";
         ctx.textBaseline = "alphabetic";
         ctx.font = "bold 11px Georgia, serif";
-        if (status.isRetrograde) {
-          ctx.fillStyle = PALETTE.dangerRed;
-          ctx.fillText("RETROGRADE ACTIVE", x + 56, y + 23);
-          ctx.font = "11px Georgia, serif";
-          ctx.fillStyle = PALETTE.parchment;
-          ctx.fillText("ORBIT REVERSED!", x + 56, y + 40);
-        } else if (status.isWarning) {
-          ctx.fillStyle = PALETTE.sparkColor;
-          ctx.fillText("RETROGRADE IMMINENT", x + 56, y + 23);
-          ctx.font = "11px Georgia, serif";
-          ctx.fillStyle = PALETTE.parchment;
-          ctx.fillText(`REVERSAL IN ${status.minCountdown.toFixed(1)}s`, x + 56, y + 40);
-        } else {
-          ctx.fillStyle = PALETTE.brassLight;
-          ctx.fillText("ORRERY ORBIT: PROGRADE", x + 56, y + 23);
-          ctx.font = "11px Georgia, serif";
-          ctx.fillStyle = PALETTE.parchmentMuted;
-          ctx.fillText(`NEXT ℞ IN ${status.minCountdown.toFixed(1)}s`, x + 56, y + 40);
-        }
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.fillText("LEVEL 1: TUTORIAL ROOM", x + 56, y + 23);
+        ctx.font = "11px Georgia, serif";
+        ctx.fillStyle = PALETTE.parchmentMuted;
+        ctx.fillText("HAZARDS LOCKED (SAFE)", x + 56, y + 40);
 
         ctx.restore();
       }
 
       function drawTopAndBottomHUD() {
-        // --- TOP HUD BAR ---
-        // Left Wing: Brass Pressure Dials for Completion % (Target 90%) & Structural Integrity / Precision %
         const leftPanelX = 24;
         const topY = 8;
         const leftPanelW = 420;
@@ -1046,7 +956,6 @@
 
         drawBrassCornerBezel(leftPanelX, topY, leftPanelW, panelH);
 
-        // Dial 1: Completion %
         const compColor = scoring.completionPercent >= scoring.targetCompletion
           ? PALETTE.goldTraced
           : PALETTE.cyanTrace;
@@ -1072,7 +981,6 @@
         ctx.fillText(`GOAL: ${scoring.targetCompletion}%`, leftPanelX + 64, topY + 39);
         ctx.restore();
 
-        // Dial 2: Structural Integrity / Precision %
         const integColor = scoring.precisionPercent > 40
           ? PALETTE.brassLight
           : (scoring.precisionPercent > 20 ? PALETTE.sparkColor : PALETTE.dangerRed);
@@ -1098,15 +1006,12 @@
         ctx.fillText("PRECISION", leftPanelX + 255, topY + 39);
         ctx.restore();
 
-        // Center Crown: Sweeping Semicircular Tide Gauge
         drawSemicircularTideGauge(WIDTH / 2, topY);
 
-        // Right Wing: Pulsing Retrograde Indicator & Nib Status Plaque
         const rightPanelW = 420;
         const rightPanelX = WIDTH - 24 - rightPanelW;
         drawRetrogradeIndicator(rightPanelX, topY, 248, panelH);
 
-        // Nib / Jam Status Mini-Bezel on far top right
         const nibBoxX = rightPanelX + 254;
         const nibBoxW = rightPanelW - 254;
         drawBrassCornerBezel(nibBoxX, topY, nibBoxW, panelH);
@@ -1129,7 +1034,6 @@
         }
         ctx.restore();
 
-        // --- BOTTOM HUD BAR ---
         const botY = HEIGHT - 46;
         const botH = 36;
         drawBrassCornerBezel(24, botY, WIDTH - 48, botH);
@@ -1142,7 +1046,7 @@
         ctx.textAlign = "left";
         ctx.fillStyle = PALETTE.parchment;
         ctx.fillText(
-          "INSTRUMENT CONTROLS:   [DRAG BLUEPRINT] Steer & Draw   •   [SPACE] Toggle Nib   •   [W/S/A/D] Fine-Tune",
+          "TUTORIAL CONTROLS:   [DRAG BLUEPRINT] Move Stylus   •   [SPACE] Lower/Lift Nib   •   [W/S/A/D] Counter-Steer Tide",
           42,
           midY
         );
@@ -1150,14 +1054,47 @@
         ctx.textAlign = "right";
         ctx.fillStyle = PALETTE.brassLight;
         ctx.fillText(
-          "[M] Motor Drive   •   [C] Recalibrate Blueprint",
+          "[M] Motor Drive   •   [C] Recalibrate",
           WIDTH - 42,
           midY
         );
         ctx.restore();
       }
 
-      // --- Rendering Zones & Planetary Hazards ---
+      // --- Diegetic Prompt Plaques on Drafting Table ---
+      function drawDiegeticPromptPlaques() {
+        const t = ZONES.table;
+        const plaqueX = t.x + 28;
+        const plaqueY = t.y + 440;
+        const plaqueW = t.w - 56;
+        const plaqueH = 110;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(18, 30, 48, 0.92)";
+        ctx.fillRect(plaqueX, plaqueY, plaqueW, plaqueH);
+
+        ctx.strokeStyle = PALETTE.brassDark;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(plaqueX, plaqueY, plaqueW, plaqueH);
+        ctx.strokeStyle = PALETTE.brassLight;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(plaqueX + 3, plaqueY + 3, plaqueW - 6, plaqueH - 6);
+
+        ctx.fillStyle = PALETTE.brassLight;
+        ctx.font = "bold 12px Georgia, serif";
+        ctx.textAlign = "left";
+        ctx.fillText("📜 TUTORIAL BRIEFING", plaqueX + 14, plaqueY + 20);
+
+        ctx.font = "11px Georgia, serif";
+        ctx.fillStyle = PALETTE.parchment;
+        ctx.fillText("1. Click & Drag inside Blueprint to steer linkage.", plaqueX + 14, plaqueY + 40);
+        ctx.fillText("2. Press SPACE or HOLD drag to engage the wall nib.", plaqueX + 14, plaqueY + 60);
+        ctx.fillText("3. Watch the Tide Gauge; counter-steer gentle drift.", plaqueX + 14, plaqueY + 80);
+        ctx.fillText("4. Reach 90% Completion to complete Level 1!", plaqueX + 14, plaqueY + 100);
+
+        ctx.restore();
+      }
+
       function drawDraftingTableZone() {
         const t = ZONES.table;
         ctx.save();
@@ -1175,7 +1112,7 @@
         ctx.fillRect(t.x, t.y + t.h - cornerSize, cornerSize, cornerSize);
         ctx.fillRect(t.x + t.w - cornerSize, t.y + t.h - cornerSize, cornerSize, cornerSize);
 
-        const bp = { x: t.x + 22, y: t.y + 36, w: t.w - 44, h: t.h - 56 };
+        const bp = { x: t.x + 22, y: t.y + 36, w: t.w - 44, h: t.h - 130 };
         ctx.fillStyle = PALETTE.blueprintPaper;
         ctx.fillRect(bp.x, bp.y, bp.w, bp.h);
 
@@ -1212,7 +1149,11 @@
 
         ctx.fillStyle = PALETTE.parchment;
         ctx.font = "bold 12px Georgia, serif";
-        ctx.fillText("DRAFTING TABLE  •  MINIATURE BLUEPRINT (1x)", t.x + 24, t.y + 24);
+        ctx.fillText("LEVEL 1  •  STAR-COMPASS BLUEPRINT (1x)", t.x + 24, t.y + 24);
+
+        // Render Diegetic Prompt Plaques
+        drawDiegeticPromptPlaques();
+
         ctx.restore();
       }
 
@@ -1266,21 +1207,21 @@
           ctx.save();
           ctx.beginPath();
           ctx.arc(arm.pivot.x, arm.pivot.y, arm.radius, angle, angle + Math.PI * 0.75);
-          ctx.strokeStyle = jamSystem.warningProximity ? "rgba(239, 83, 80, 0.85)" : PALETTE.warningArc;
-          ctx.lineWidth = jamSystem.warningProximity ? 4 : 3;
-          ctx.setLineDash([6, 6]);
+          ctx.strokeStyle = PALETTE.warningArc;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 6]);
           ctx.stroke();
           ctx.setLineDash([]);
 
           ctx.strokeStyle = PALETTE.brassDark;
-          ctx.lineWidth = 6;
+          ctx.lineWidth = 5;
           ctx.beginPath();
           ctx.moveTo(arm.pivot.x, arm.pivot.y);
           ctx.lineTo(orbX, orbY);
           ctx.stroke();
 
           ctx.strokeStyle = PALETTE.brassLight;
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.moveTo(arm.pivot.x, arm.pivot.y);
           ctx.lineTo(orbX, orbY);
@@ -1290,25 +1231,17 @@
           ctx.arc(arm.pivot.x, arm.pivot.y, arm.gearRadius, 0, Math.PI * 2);
           ctx.fillStyle = PALETTE.stoneBase;
           ctx.fill();
-          ctx.lineWidth = 2.5;
+          ctx.lineWidth = 2;
           ctx.strokeStyle = PALETTE.brassLight;
           ctx.stroke();
 
           ctx.beginPath();
-          ctx.arc(orbX, orbY, 12, 0, Math.PI * 2);
+          ctx.arc(orbX, orbY, 10, 0, Math.PI * 2);
           ctx.fillStyle = arm.color;
           ctx.fill();
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 1.5;
           ctx.strokeStyle = PALETTE.parchment;
           ctx.stroke();
-
-          ctx.beginPath();
-          ctx.arc(orbX, orbY, 20, 0, Math.PI * 2);
-          ctx.strokeStyle = arm.color;
-          ctx.globalAlpha = 0.45;
-          ctx.lineWidth = 2;
-          ctx.stroke();
-
           ctx.restore();
         });
       }
@@ -1340,16 +1273,16 @@
           ctx.save();
           const isFlood = tideSystem.force > 0;
           ctx.strokeStyle = isFlood ? PALETTE.tideFlood : PALETTE.tideEbb;
-          ctx.globalAlpha = absForce * 0.22;
+          ctx.globalAlpha = absForce * 0.18;
           ctx.lineWidth = 1.5;
 
-          const streakLen = 18 + absForce * 36;
+          const streakLen = 14 + absForce * 24;
           tideSystem.particles.forEach(p => {
             ctx.beginPath();
             ctx.moveTo(p.x, p.y);
             ctx.lineTo(
               p.x - (isFlood ? 1 : -1) * streakLen,
-              p.y + (isFlood ? 0.45 : -0.45) * streakLen
+              p.y + (isFlood ? 0.35 : -0.35) * streakLen
             );
             ctx.stroke();
           });
@@ -1512,13 +1445,11 @@
 
         drawPlanetaryArms();
 
-        // Blit Wall Chalk Layer
         ctx.drawImage(wallInkCanvas, ZONES.wall.x, ZONES.wall.y);
 
         drawAmbientTideParticles();
         drawStylusTrail();
 
-        // Gears & Linkages
         drawGear(hub.x, hub.y, primaryRadius, 28, mechanism.primaryAngle, "rgba(140, 109, 31, 0.28)", PALETTE.brassLight);
         drawGear(joints.carrierPin.x, joints.carrierPin.y, 24, 14, mechanism.primaryAngle + mechanism.epicycleAngle, "rgba(212, 175, 55, 0.35)", PALETTE.parchment);
 
@@ -1533,7 +1464,6 @@
         drawBrassLinkageBar(joints.stylus.x, joints.stylus.y, fulcrum.x, fulcrum.y, 11, true);
         drawBrassLinkageBar(fulcrum.x, fulcrum.y, joints.nib.x, joints.nib.y, 13, true);
 
-        // Fulcrum Base
         ctx.save();
         ctx.beginPath();
         ctx.arc(fulcrum.x, fulcrum.y, 20, 0, Math.PI * 2);
@@ -1555,7 +1485,6 @@
         drawRivet(joints.pantographElbowB.x, joints.pantographElbowB.y, 5);
         drawRivet(fulcrum.x, fulcrum.y, 7);
 
-        // Stylus
         ctx.save();
         ctx.beginPath();
         ctx.arc(joints.stylus.x, joints.stylus.y, mechanism.isDragging ? 9 : 7, 0, Math.PI * 2);
@@ -1566,7 +1495,6 @@
         ctx.stroke();
         ctx.restore();
 
-        // Nib
         ctx.save();
         const nibRadius = mechanism.penDown ? 12 : 8;
         ctx.beginPath();
@@ -1599,14 +1527,11 @@
         ctx.restore();
 
         drawSparksAndJamFX();
-
-        // Ornate Brass Instrument HUD at Top & Bottom
         drawTopAndBottomHUD();
 
         ctx.restore();
       }
 
-      // --- Title, Win & Game Over Overlays ---
       function drawDecorativeOrrery(cx, cy, time) {
         ctx.save();
         ctx.translate(cx, cy);
@@ -1646,18 +1571,18 @@
 
         ctx.fillStyle = PALETTE.parchment;
         ctx.font = "bold 64px Georgia, 'Times New Roman', serif";
-        ctx.fillText("ORRERY PANTOGRAPH", WIDTH / 2, 265);
+        ctx.fillText("ORRERY PANTOGRAPH", WIDTH / 2, 245);
 
         ctx.strokeStyle = PALETTE.brassLight;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(WIDTH / 2 - 240, 318);
-        ctx.lineTo(WIDTH / 2 + 240, 318);
+        ctx.moveTo(WIDTH / 2 - 240, 298);
+        ctx.lineTo(WIDTH / 2 + 240, 298);
         ctx.stroke();
 
         ctx.fillStyle = PALETTE.parchmentMuted;
         ctx.font = "italic 22px Georgia, 'Times New Roman', serif";
-        ctx.fillText("Celestial Mechanics, Tides & Planetary Hazards", WIDTH / 2, 362);
+        ctx.fillText("Level 1: Controlled Tutorial Chamber", WIDTH / 2, 342);
 
         const btn = game.startButton;
         const isHovered = game.mouse.hoveredButton;
@@ -1674,7 +1599,7 @@
 
         ctx.fillStyle = PALETTE.parchmentMuted;
         ctx.font = "16px Georgia, 'Times New Roman', serif";
-        ctx.fillText("Press ENTER or click START to begin", WIDTH / 2, 558);
+        ctx.fillText("Press ENTER or click START to begin Level 1", WIDTH / 2, 550);
         ctx.restore();
       }
 
@@ -1729,11 +1654,11 @@
             break;
           case STATES.LEVEL_COMPLETE:
             drawPlaying();
-            drawEndModal("ALIGNMENT CALIBRATED", "Celestial blueprint successfully inscribed onto the monumental wall.", PALETTE.goldTraced);
+            drawEndModal("TUTORIAL CALIBRATED", "Star-compass constellation successfully inscribed.", PALETTE.goldTraced);
             break;
           case STATES.GAME_OVER:
             drawPlaying();
-            drawEndModal("STRUCTURAL FAILURE", "Pantograph linkage integrity compromised by jams and stray ink.", PALETTE.dangerRed);
+            drawEndModal("STRUCTURAL FAILURE", "Pantograph linkage integrity compromised.", PALETTE.dangerRed);
             break;
         }
       }
