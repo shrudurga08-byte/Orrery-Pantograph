@@ -2,19 +2,458 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orrery Pantograph — Antique Clockwork Edition</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>G1054: Orrery Pantograph</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div id="game-container">
-    <div class="brass-vignette"></div>
-    <canvas id="gameCanvas" width="1280" height="720"></canvas>
+<div id="game-wrapper">
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Floating Notification Toast -->
+  <div id="toast-banner"></div>
+
+  <!-- In-Game HUD -->
+  <div id="hud-layer" class="ui-layer" style="display: none;">
+    <div id="hud-top">
+      <div class="hud-group">
+        <div class="hud-card" style="display:flex; align-items:center; gap:9px;">
+          <div id="hud-user-avatar" style="font-size:18px;">🧭</div>
+          <div>
+            <span class="hud-label" id="hud-level-tag">CHAMBER I</span>
+            <span class="hud-value font-display" id="hud-level-name" style="color: var(--brass-light); font-size:14px;">Tidal Drafting Room</span>
+          </div>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Pantograph Integrity</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <div class="bar-track">
+              <div id="hud-integrity-fill" class="bar-fill" style="width:100%; background: linear-gradient(90deg, #10b981, #38f2ff);"></div>
+            </div>
+            <span class="hud-value" id="hud-integrity-text" style="font-size:13px;">100%</span>
+          </div>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Blueprint Trace</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <div class="bar-track">
+              <div id="hud-progress-fill" class="bar-fill" style="width:0%; background: linear-gradient(90deg, #f59e0b, #fde047);"></div>
+            </div>
+            <span class="hud-value" id="hud-progress-text" style="font-size:13px;">0%</span>
+          </div>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Gyro-Stabilizer [SHIFT]</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <div class="bar-track" style="width:95px;">
+              <div id="hud-gyro-fill" class="bar-fill" style="width:100%; background: linear-gradient(90deg, #a855f7, #38f2ff);"></div>
+            </div>
+            <span class="hud-value" id="hud-gyro-text" style="font-size:12px; color:#c084fc;">READY</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-group">
+        <div class="hud-card" style="text-align:center;">
+          <span class="hud-label">Tide Current (<span id="hud-tide-timer">7.0s</span>)</span>
+          <div id="hud-tide-pill" class="tide-pill" style="color: var(--tide-flood);">
+            <span id="hud-tide-arrow">▲</span>
+            <span id="hud-tide-name">FLOOD +0.4</span>
+          </div>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Scale Ratio</span>
+          <span class="hud-value" id="hud-scale-val" style="color: var(--aether-cyan);">3.00x</span>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Aether Nodes</span>
+          <span class="hud-value" id="hud-gears-val" style="color: var(--aether-gold);">0 / 3</span>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Chronometer</span>
+          <span class="hud-value" id="hud-time-val">01:50</span>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Score</span>
+          <span class="hud-value" id="hud-score-val">00000</span>
+        </div>
+
+        <div class="hud-group interactive" style="gap:6px;">
+          <button id="btn-hud-save" class="btn-dark btn-icon" title="Save Checkpoint">💾</button>
+          <button id="btn-hud-restart" class="btn-dark btn-icon" title="Instant Restart (Backspace)">↻</button>
+          <button id="btn-hud-mute" class="btn-dark btn-icon" title="Toggle Audio">🔊</button>
+          <button id="btn-hud-pause" class="btn-dark btn-icon" title="Pause (Esc)">❚❚</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="hud-bottom">
+      <div class="control-hints">
+        <span><span class="kbd">MOUSE / WASD</span> Guide Stylus</span>
+        <span><span class="kbd">HOLD CLICK / SPACE</span> Lower Scribe Nib</span>
+        <span><span class="kbd">Q / E / WHEEL</span> Scale (1.5x–4.5x)</span>
+        <span><span class="kbd">SHIFT / R</span> Gyro-Stabilizer</span>
+        <span><span class="kbd">TAB / F</span> Switch Lane</span>
+        <span><span class="kbd">BACKSPACE</span> Restart</span>
+      </div>
+
+      <div id="touch-controls" class="interactive">
+        <button id="btn-touch-nib" class="btn-brass" style="padding:9px 12px; font-size:12px;">✒ NIB: UP</button>
+        <button id="btn-touch-gyro" class="btn-dark" style="padding:9px 10px; color:#c084fc;">⚡ Gyro</button>
+        <button id="btn-touch-scale-down" class="btn-dark" style="padding:9px 10px;">Scale -</button>
+        <button id="btn-touch-scale-up" class="btn-dark" style="padding:9px 10px;">Scale +</button>
+        <button id="btn-touch-lane" class="btn-dark" style="padding:9px 10px;">⇄ Lane</button>
+      </div>
+    </div>
   </div>
 
-  <!-- Procedural Web Audio Synthesizer -->
-  <script src="soundManager.js"></script>
-  <!-- Game Logic & Visual FX Script -->
-  <script src="script.js"></script>
+  <!-- AUTHENTICATION / HOROLOGIST LOGIN MODAL -->
+  <div id="modal-auth" class="modal-backdrop">
+    <div class="modal-card" style="max-width:480px; text-align:center;">
+      <div class="title-ornament">Royal Celestial Horology Guild</div>
+      <h1 class="game-title" style="font-size:32px;">ORRERY PANTOGRAPH</h1>
+      <p style="color:var(--text-muted); font-size:13px; margin-bottom:16px;">
+        Sign in with your Horologist Guild credentials to synchronize chamber progress, star ratings, checkpoints, and leaderboard honours.
+      </p>
+
+      <div class="auth-tabs">
+        <button id="tab-login" class="auth-tab active">Guild Sign In</button>
+        <button id="tab-register" class="auth-tab">Register Horologist</button>
+      </div>
+
+      <form id="auth-form" style="text-align:left;">
+        <div id="register-emblem-row" style="display:none; text-align:center;">
+          <span class="hud-label" style="margin-bottom:6px;">Choose Guild Astrolabe Emblem</span>
+          <div class="emblem-picker" id="emblem-picker">
+            <button type="button" class="emblem-opt selected" data-emblem="🧭">🧭</button>
+            <button type="button" class="emblem-opt" data-emblem="🔭">🔭</button>
+            <button type="button" class="emblem-opt" data-emblem="⚙️">⚙️</button>
+            <button type="button" class="emblem-opt" data-emblem="🪐">🪐</button>
+            <button type="button" class="emblem-opt" data-emblem="⏳">⏳</button>
+            <button type="button" class="emblem-opt" data-emblem="✨">✨</button>
+          </div>
+        </div>
+
+        <label class="hud-label">Horologist Callsign / Email</label>
+        <input type="text" id="auth-username" class="input-field" placeholder="e.g. Kepler_07 or astronomer@guild.org" required autocomplete="username" />
+
+        <label class="hud-label">Guild Passkey</label>
+        <input type="password" id="auth-password" class="input-field" placeholder="Enter passkey (min 4 chars)" required autocomplete="current-password" />
+
+        <div id="auth-error" style="color:#fca5a5; font-size:12px; min-height:18px; margin-bottom:8px;"></div>
+
+        <button type="submit" id="btn-auth-submit" class="btn-brass" style="width:100%; font-size:15px;">
+          🔑 Unlock Observatory Vault
+        </button>
+      </form>
+
+      <div style="display:flex; align-items:center; gap:10px; margin:14px 0; color:var(--text-muted); font-size:11px;">
+        <div style="flex:1; height:1px; background:rgba(200,150,62,0.25);"></div>
+        <span>OR ENTER IMMEDIATELY</span>
+        <div style="flex:1; height:1px; background:rgba(200,150,62,0.25);"></div>
+      </div>
+
+      <div style="display:flex; gap:10px;">
+        <button id="btn-auth-guest" class="btn-dark" style="flex:1; justify-content:center;">
+          👤 Continue as Guest Apprentice
+        </button>
+      </div>
+
+      <div id="auth-sync-note" style="margin-top:12px; font-size:11px; color:var(--aether-cyan); font-family:'JetBrains Mono',monospace;">
+        ● Guild Vault Ready (Encrypted Local + Cloud Sync)
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN MENU MODAL -->
+  <div id="modal-main-menu" class="modal-backdrop hidden">
+    <div class="modal-card" style="text-align:center;">
+      <div class="profile-bar">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div id="menu-user-avatar" class="avatar-badge">🧭</div>
+          <div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <strong id="menu-user-name" style="font-size:15px; color:#fff;">Apprentice</strong>
+              <span id="menu-user-rank" class="title-ornament" style="margin:0; padding:2px 8px; font-size:9px;">Apprentice</span>
+            </div>
+            <div id="menu-sync-status" style="font-size:11px; color:var(--text-muted); font-family:'JetBrains Mono',monospace; margin-top:2px;">
+              ● Profile Synced
+            </div>
+          </div>
+        </div>
+        <button id="btn-menu-switch-account" class="btn-dark" style="padding:7px 12px; font-size:12px;">
+          ⇄ Switch / Sign Out
+        </button>
+      </div>
+
+      <div class="title-ornament">Celestial Clockwork Simulation • G1054</div>
+      <h1 class="game-title">ORRERY PANTOGRAPH</h1>
+      <p style="color: var(--text-muted); font-size: 13.5px; max-width: 570px; margin: 0 auto 18px; line-height: 1.55;">
+        Command a precision brass epicycle-arm pantograph to project luminous celestial blueprints onto immense observatory walls. Counter shifting <strong style="color:var(--tide-flood);">Flood</strong> &amp; <strong style="color:var(--tide-ebb);">Ebb</strong> hydraulic currents and time your strokes around sweeping <strong style="color:var(--brass-light);">retrograde planetary arms</strong>.
+      </p>
+
+      <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:12px; margin-bottom:16px;">
+        <button id="btn-menu-play" class="btn-brass" style="font-size:16px; padding:12px 26px;">⚙ Initiate Simulation</button>
+        <button id="btn-menu-continue" class="btn-dark" style="font-size:14px;">▶ Continue Session</button>
+      </div>
+
+      <div class="menu-grid">
+        <button id="btn-menu-levels" class="btn-dark">🏛 Chamber Select (3 + Trial)</button>
+        <button id="btn-menu-leaderboard" class="btn-dark">📜 Guild Ledger (Leaderboard)</button>
+        <button id="btn-menu-achievements" class="btn-dark">🏆 Horology Honours (8)</button>
+        <button id="btn-menu-settings" class="btn-dark">🎛 Brasswork Settings</button>
+        <button id="btn-menu-credits" class="btn-dark">📖 Observatory Codex</button>
+      </div>
+
+      <div style="margin-top:18px; font-size:11px; color:var(--text-muted); display:flex; justify-content:center; gap:18px; flex-wrap:wrap;">
+        <span>Total Score: <strong id="menu-highscore" style="color:var(--aether-gold);">0</strong></span>
+        <span>Stars Earned: <strong id="menu-stars" style="color:var(--brass-light);">0 / 9</strong></span>
+        <span>Honours: <strong id="menu-honours" style="color:var(--aether-cyan);">0 / 8</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- LEVEL SELECT MODAL -->
+  <div id="modal-levels" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <div>
+          <span class="title-ornament">Observatory Wing</span>
+          <h2 class="font-display" style="font-size:24px; color:var(--brass-light);">Select Simulation Chamber</h2>
+        </div>
+        <button class="btn-dark btn-close-modal">✕ Back</button>
+      </div>
+
+      <div id="level-select-container" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:14px;">
+      </div>
+    </div>
+  </div>
+
+  <!-- LEADERBOARD / GUILD LEDGER MODAL -->
+  <div id="modal-leaderboard" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:580px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <div>
+          <span class="title-ornament">Royal Observatory Rankings</span>
+          <h2 class="font-display" style="font-size:22px; color:var(--brass-light);">Horologist Guild Ledger</h2>
+        </div>
+        <button class="btn-dark btn-close-modal">✕ Back</button>
+      </div>
+      <div id="leaderboard-list"></div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="modal-settings" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:520px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <div>
+          <span class="title-ornament">Calibration</span>
+          <h2 class="font-display" style="font-size:22px; color:var(--brass-light);">Brasswork &amp; Audio Settings</h2>
+        </div>
+        <button class="btn-dark btn-close-modal">✕ Back</button>
+      </div>
+
+      <div class="slider-row">
+        <div>
+          <div style="font-weight:600; font-size:14px;">Clockwork Music Volume</div>
+          <div style="font-size:11px; color:var(--text-muted);">Generative celesta &amp; harmonic escapement</div>
+        </div>
+        <input type="range" id="set-music-vol" min="0" max="100" value="55" />
+      </div>
+
+      <div class="slider-row">
+        <div>
+          <div style="font-weight:600; font-size:14px;">Mechanical &amp; Tide SFX</div>
+          <div style="font-size:11px; color:var(--text-muted);">Stylus etching, gear clicks, water surge, sparks</div>
+        </div>
+        <input type="range" id="set-sfx-vol" min="0" max="100" value="75" />
+      </div>
+
+      <div class="slider-row">
+        <div>
+          <div style="font-weight:600; font-size:14px;">Stylus Nib Control Mode</div>
+          <div style="font-size:11px; color:var(--text-muted);">Hold button/Space vs. Toggle click</div>
+        </div>
+        <button id="set-nib-mode" class="btn-dark" style="min-width:130px;">Hold to Etch</button>
+      </div>
+
+      <div class="slider-row">
+        <div>
+          <div style="font-weight:600; font-size:14px;">Camera Screen Shake</div>
+          <div style="font-size:11px; color:var(--text-muted);">Impact feedback on planetary arm strikes</div>
+        </div>
+        <button id="set-shake-mode" class="btn-dark" style="min-width:130px;">Enabled</button>
+      </div>
+
+      <div class="slider-row">
+        <div>
+          <div style="font-weight:600; font-size:14px;">High-Contrast Blueprint Guide</div>
+          <div style="font-size:11px; color:var(--text-muted);">Enhanced luminous vector trails on slate wall</div>
+        </div>
+        <button id="set-contrast-mode" class="btn-dark" style="min-width:130px;">Standard</button>
+      </div>
+
+      <div class="slider-row" style="border-bottom:none;">
+        <div>
+          <div style="font-weight:600; font-size:14px;">Display Viewport</div>
+          <div style="font-size:11px; color:var(--text-muted);">Expand observatory to fullscreen</div>
+        </div>
+        <button id="set-fullscreen" class="btn-dark" style="min-width:130px;">⛶ Fullscreen</button>
+      </div>
+
+      <div style="margin-top:16px; display:flex; justify-content:space-between;">
+        <button id="btn-reset-save" class="btn-dark" style="color:#fca5a5; border-color:rgba(239,68,68,0.4);">Reset User Progress</button>
+        <button class="btn-brass btn-close-modal">Save &amp; Return</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ACHIEVEMENTS MODAL -->
+  <div id="modal-achievements" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:580px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <div>
+          <span class="title-ornament">Guild Commendations</span>
+          <h2 class="font-display" style="font-size:22px; color:var(--brass-light);">Horology Honours (8)</h2>
+        </div>
+        <button class="btn-dark btn-close-modal">✕ Back</button>
+      </div>
+      <div id="achievements-list"></div>
+    </div>
+  </div>
+
+  <!-- CREDITS / CODEX MODAL -->
+  <div id="modal-credits" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:580px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <div>
+          <span class="title-ornament">Field Manual</span>
+          <h2 class="font-display" style="font-size:22px; color:var(--brass-light);">Orrery Pantograph Codex</h2>
+        </div>
+        <button class="btn-dark btn-close-modal">✕ Back</button>
+      </div>
+      <div style="font-size:13px; line-height:1.65; color:var(--text-parchment); display:flex; flex-direction:column; gap:10px;">
+        <p><strong style="color:var(--aether-cyan);">1. Scale-Driven Epicycle Pantograph:</strong> Your miniature stylus on the left brass drafting table drives a four-bar linkage and epicyclic gear train. Adjusting the Scale Ratio (<span class="kbd">Q</span>/<span class="kbd">E</span> or Mouse Wheel from 1.5x to 4.5x) expands or contracts your reach across the observatory wall.</p>
+        <p><strong style="color:var(--tide-flood);">2. Tidal Ebb &amp; Flood Hydraulics:</strong> Subterranean ocean chambers drive the orrery's escapement. During <em>FLOOD</em>, hydraulic pressure buoys the linkage upward; during <em>EBB</em>, suction pulls downward. Counter-steer smoothly or engage your Gyro-Stabilizer (<span class="kbd">Shift</span>/<span class="kbd">R</span>).</p>
+        <p><strong style="color:var(--brass-light);">3. Retrograde Planetary Arms &amp; Checkpoints:</strong> Massive brass planet arms orbit the wall canvas and periodically reverse into retrograde loops. Lift your stylus nib (<span class="kbd">Release Click/Space</span>) to retract the scribe head safely beneath sweeping arms! Passing Calibration Checkpoints locks in your traced progress.</p>
+        <p style="color:var(--text-muted); font-size:12px; margin-top:6px;">Architected &amp; Engineered for G1054 Simulation Showcase • Pure HTML5 Canvas, Kinematic Solver, Cloud/Local Account Vault &amp; Web Audio Synthesizer.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- PAUSE MODAL -->
+  <div id="modal-pause" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:440px; text-align:center;">
+      <span class="title-ornament">Escapement Locked</span>
+      <h2 class="font-display" style="font-size:28px; color:var(--brass-light); margin-bottom:10px;">Simulation Paused</h2>
+      <p style="color:var(--text-muted); font-size:13px; margin-bottom:20px;">Tidal gears and planetary epicycles suspended.</p>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <button id="btn-pause-resume" class="btn-brass">▶ Resume Simulation</button>
+        <button id="btn-pause-save" class="btn-dark">💾 Save Session Checkpoint</button>
+        <button id="btn-pause-restart" class="btn-dark">↻ Restart Chamber</button>
+        <button id="btn-pause-settings" class="btn-dark">🎛 Audio &amp; Controls</button>
+        <button id="btn-pause-menu" class="btn-dark">🏛 Return to Main Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LEVEL COMPLETE / VICTORY / GAME OVER MODAL -->
+  <div id="modal-end" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:540px; text-align:center;">
+      <span id="end-badge" class="title-ornament">Chamber Calibrated</span>
+      <h2 id="end-title" class="game-title" style="font-size:32px;">Blueprint Inscribed!</h2>
+      <div id="end-stars" style="font-size:30px; letter-spacing:6px; margin:8px 0; color:var(--aether-gold);">★★★</div>
+      <p id="end-subtitle" style="color:var(--text-muted); font-size:13px; margin-bottom:14px;"></p>
+
+      <div class="stat-grid">
+        <div class="stat-box">
+          <span class="hud-label">Accuracy</span>
+          <span id="end-stat-acc" class="hud-value" style="color:var(--aether-cyan);">96%</span>
+        </div>
+        <div class="stat-box">
+          <span class="hud-label">Integrity</span>
+          <span id="end-stat-hp" class="hud-value" style="color:#10b981;">100%</span>
+        </div>
+        <div class="stat-box">
+          <span class="hud-label">Time Bonus</span>
+          <span id="end-stat-time" class="hud-value" style="color:var(--brass-light);">+1200</span>
+        </div>
+        <div class="stat-box">
+          <span class="hud-label">Total Score</span>
+          <span id="end-stat-score" class="hud-value" style="color:var(--aether-gold);">05400</span>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-top:18px;">
+        <button id="btn-end-next" class="btn-brass">Next Chamber ➔</button>
+        <button id="btn-end-retry" class="btn-dark">↻ Replay Chamber</button>
+        <button id="btn-end-menu" class="btn-dark">🏛 Main Menu</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Optional Firebase Cloud Sync Module -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+  import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+  import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+  window.CloudBridge = {
+    enabled: false,
+    auth: null,
+    db: null,
+    appId: typeof __app_id !== 'undefined' ? __app_id : 'g1054-orrery-pantograph',
+    async init() {
+      try {
+        if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+          const cfg = JSON.parse(__firebase_config);
+          const app = initializeApp(cfg);
+          this.auth = getAuth(app);
+          this.db = getFirestore(app);
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await signInWithCustomToken(this.auth, __initial_auth_token);
+          } else {
+            await signInAnonymously(this.auth);
+          }
+          this.enabled = true;
+        }
+      } catch (err) {
+        this.enabled = false;
+      }
+    },
+    async saveUserCloud(userId, payload) {
+      if (!this.enabled || !this.db || !this.auth?.currentUser) return false;
+      try {
+        const ref = doc(this.db, 'artifacts', this.appId, 'users', this.auth.currentUser.uid, 'profiles', userId);
+        await setDoc(ref, { ...payload, updatedAt: Date.now() }, { merge: true });
+        return true;
+      } catch (e) {
+        return false;
+      }
+    },
+    async loadUserCloud(userId) {
+      if (!this.enabled || !this.db || !this.auth?.currentUser) return null;
+      try {
+        const ref = doc(this.db, 'artifacts', this.appId, 'users', this.auth.currentUser.uid, 'profiles', userId);
+        const snap = await getDoc(ref);
+        return snap.exists() ? snap.data() : null;
+      } catch (e) {
+        return null;
+      }
+    }
+  };
+  window.CloudBridge.init();
+</script>
+
+<script src="script.js"></script>
 </body>
 </html>
